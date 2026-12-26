@@ -225,7 +225,14 @@ pub fn draw_launcher_window(s: State, mut v: ui.View<Msg>) {
         color: .Some(pal.text_primary),
     })
 
-    v.col("launcher_root", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(20.0), gap: 16.0, style: root_st }) { mut v =>
+    // Clear macOS traffic lights cleanly (top: 38 pt) & omit duplicate close `×`.
+    v.col("launcher_root", ui.Box {
+        w: .Fill,
+        h: .Fill,
+        pad: ui.Insets { top: 38.0, right: 20.0, bottom: 18.0, left: 20.0 },
+        gap: 16.0,
+        style: root_st,
+    }) { mut v =>
         // Top search bar row (matching Natively Image 2 & Cluely Image 3)
         v.row("l_top", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween, gap: 12.0 }) { mut v =>
             v.field("search_field", txt.launcher_search, s.search_query, ui.FieldSpec {
@@ -236,7 +243,6 @@ pub fn draw_launcher_window(s: State, mut v: ui.View<Msg>) {
             v.row("l_top_acts", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
                 icon_btn(mut v, "l_notes_i", "✎", pal, pal.text_muted, 28.0, 13.5, s.motion_pref, Msg.ToggleNotes)
                 icon_btn(mut v, "l_settings_i", "⚙", pal, pal.text_muted, 28.0, 14.0, s.motion_pref, Msg.ToggleSettings)
-                icon_btn(mut v, "l_close", "×", pal, pal.text_muted, 28.0, 15.0, s.motion_pref, Msg.ToggleLauncher)
             }
         }
 
@@ -349,14 +355,20 @@ pub fn draw_settings_window(s: State, mut v: ui.View<Msg>) {
         color: .Some(pal.text_muted),
     })
 
-    v.col("settings_root", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(18.0), gap: 14.0, style: root_st }) { mut v =>
+    // Clear macOS traffic lights cleanly (top: 38 pt) & omit duplicate close `×`.
+    v.col("settings_root", ui.Box {
+        w: .Fill,
+        h: .Fill,
+        pad: ui.Insets { top: 38.0, right: 20.0, bottom: 18.0, left: 20.0 },
+        gap: 14.0,
+        style: root_st,
+    }) { mut v =>
         // Header
         v.row("shdr", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
             v.row("stitle_g", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
                 brand_mark(mut v, "sbm", pal)
                 v.text("st", txt.settings_title, title_st)
             }
-            icon_btn(mut v, "s_close", "×", pal, pal.text_muted, 26.0, 15.0, s.motion_pref, Msg.ToggleSettings)
         }
 
         // Tabs
@@ -380,7 +392,7 @@ pub fn draw_settings_window(s: State, mut v: ui.View<Msg>) {
             v.col("keys_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_st }) { mut v =>
                 v.text("kh", txt.sec_keys, sec_st)
                 v.row("dg_row", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
-                    v.text("k", "DEEPGRAM_API_KEY", mono_st)
+                    v.text("k", if s.lang == Lang.Tr { "Canlı Transkripsiyon (Deepgram Nova-3)" } else { "Voice Transcription (Deepgram Nova-3)" }, lbl_st)
                     chip_badge(
                         mut v,
                         "dg_st",
@@ -392,7 +404,7 @@ pub fn draw_settings_window(s: State, mut v: ui.View<Msg>) {
                     )
                 }
                 v.row("oa_row", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
-                    v.text("k", "OPENAI_API_KEY", mono_st)
+                    v.text("k", if s.lang == Lang.Tr { "OpenAI Doğrudan API" } else { "OpenAI Direct API" }, lbl_st)
                     chip_badge(
                         mut v,
                         "oa_st",
@@ -521,7 +533,14 @@ pub fn draw_notes_window(s: State, mut v: ui.View<Msg>) {
         color: .Some(pal.text_primary),
     })
 
-    v.col("notes_root", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(18.0), gap: 12.0, style: root_st }) { mut v =>
+    // Clear macOS traffic lights cleanly (top: 38 pt) & omit duplicate close `×`.
+    v.col("notes_root", ui.Box {
+        w: .Fill,
+        h: .Fill,
+        pad: ui.Insets { top: 38.0, right: 20.0, bottom: 18.0, left: 20.0 },
+        gap: 12.0,
+        style: root_st,
+    }) { mut v =>
         v.row("nhdr", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
             v.row("ntg", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
                 brand_mark(mut v, "nbm", pal)
@@ -558,7 +577,6 @@ pub fn draw_notes_window(s: State, mut v: ui.View<Msg>) {
                     s.motion_pref,
                     Msg.SaveNotes,
                 )
-                icon_btn(mut v, "n_close", "×", pal, pal.text_muted, 26.0, 15.0, s.motion_pref, Msg.ToggleNotes)
             }
         }
 
