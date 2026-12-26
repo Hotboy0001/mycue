@@ -25,12 +25,28 @@ priv fn strip_inline_md(s: str) -> str {
     let n = raw.len()
     let i = 0u64
     while i < n {
+        let b = raw[i]
         // Strip **bold** markers cleanly
-        if i + 1u64 < n && raw[i] == 42u8 && raw[i + 1u64] == 42u8 {
+        if i + 1u64 < n && b == 42u8 && raw[i + 1u64] == 42u8 {
             i = i + 2u64
             continue
         }
-        out.push(raw[i])
+        // Guard against 4-byte Apple Color Emoji (U+10000+, UTF-8 0xF0..0xF7)
+        // which crash macOS CoreText CopyEmojiImage inside Blood Metal glyph atlas.
+        if b >= 240u8 && i + 3u64 < n {
+            i = i + 4u64
+            continue
+        }
+        // Guard against 3-byte sbix color emojis ⚡ (U+26A1), ✅ (U+2705), ❌ (U+274C)
+        if b == 226u8 && i + 2u64 < n {
+            let b1 = raw[i + 1u64]
+            let b2 = raw[i + 2u64]
+            if (b1 == 154u8 && b2 == 161u8) || (b1 == 156u8 && b2 == 133u8) || (b1 == 157u8 && b2 == 140u8) {
+                i = i + 3u64
+                continue
+            }
+        }
+        out.push(b)
         i = i + 1u64
     }
     let bytes = std.bytes.Bytes.from_vec(move out)

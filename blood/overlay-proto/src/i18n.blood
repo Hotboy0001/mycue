@@ -201,7 +201,7 @@ pub fn tr(lang: Lang) -> Strings {
             lbl_hide_panel: "Hide",
             lbl_show_panel: "Show",
             lbl_mic_test: "Test with microphone (fallback when system audio is silent)",
-            lbl_auto_answer: "⚡ Auto",
+            lbl_auto_answer: "✦ Auto",
             lbl_detectable: "Detectable",
         },
         Lang.Tr => Strings {
@@ -292,7 +292,7 @@ pub fn tr(lang: Lang) -> Strings {
             lbl_hide_panel: "Gizle",
             lbl_show_panel: "Göster",
             lbl_mic_test: "Mikrofonla test et (sistem sesi yokken yedek)",
-            lbl_auto_answer: "⚡ Oto",
+            lbl_auto_answer: "✦ Oto",
             lbl_detectable: "Görünür",
         },
     }
