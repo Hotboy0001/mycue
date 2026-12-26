@@ -1,0 +1,7 @@
+Workspace {
+    members: [
+        "hallucination-filter",
+        "bm25",
+        "overlay-proto",
+    ]
+}

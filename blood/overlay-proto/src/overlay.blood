@@ -1,12 +1,12 @@
-// Minimal native macOS/desktop MyCue overlay prototype in Blood `ui` + `ui.app`.
-// Demonstrates:
-//   - Zero-GC retained/immediate hybrid UI with `ui.app.run`
-//   - Stealth toggle, Listen toggle, sample STT trigger, Quit control
-//   - Headless test verifying state transitions and draw pass (`ui.Window.headless`)
+// Native macOS/desktop MyCue stealth overlay prototype in Blood `ui` + `ui.app`.
 //
-// Next step for macOS stealth integration:
-//   Attach `objc` NSWindow.setSharingType(NSWindowSharingNone) on the native handle
-//   returned by the window host, and wire PCM/transcript events via `ui.inbox.darwin`.
+// Phase 1 features (zero Electron, zero Chromium, zero `unsafe`):
+//   - Borderless `WindowKind.FloatingPanel` (floats above apps on every Space,
+//     non-activating so it never steals focus, no macOS traffic-light overlap).
+//   - Live reactive `screen_share_private: s.stealth` (`NSWindowSharingNone` on
+//     macOS, `WDA_EXCLUDEFROMCAPTURE` on Windows) driven by the Stealth toggle.
+//   - Stealth toggle, Listen toggle, sample cue cycling, Quit button.
+//   - Clean dark surface styling with subtle rounded border and spacing.
 
 namespace mycue_overlay
 
@@ -43,20 +43,24 @@ priv fn sample_answer(idx: u8) -> str {
 
 pub fn draw(s: State, mut v: ui.View<Msg>) {
     let root_style = v.style(ui.Style {
-        pad: ui.Insets.all(14.0),
+        pad: ui.Insets.all(16.0),
         radius: 14.0,
+    })
+    let card_style = v.style(ui.Style {
+        pad: ui.Insets.all(12.0),
+        radius: 10.0,
     })
     let text_style = v.style(ui.Style {})
     v.col("root", ui.Box { gap: 10.0, style: root_style }) { mut v =>
-        v.row("header", ui.Box { gap: 12.0, align: .Center }) { mut v =>
-            v.label("MyCue Overlay Prototype")
+        v.row("header", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            v.label("mycue")
             v.button("stealth_btn", if s.stealth { "Stealth: ON" } else { "Stealth: OFF" }, Msg.ToggleStealth)
             v.button("listen_btn", if s.listening { "Listening" } else { "Paused" }, Msg.ToggleListening)
             v.button("next_btn", "Next Cue", Msg.NextSampleCue)
             v.button("quit_btn", "Quit", Msg.Quit)
         }
-        v.col("card", ui.Box { gap: 6.0 }) { mut v =>
-            v.label("Detected Question")
+        v.col("card", ui.Box { gap: 6.0, style: card_style }) { mut v =>
+            v.label(if s.stealth { "Detected Question  ·  Hidden from screen share" } else { "Detected Question  ·  Visible in screen share" })
             v.text("q_body", sample_question(s.sample_idx), text_style)
             v.label("Suggested Answer")
             v.text("a_body", sample_answer(s.sample_idx), text_style)
@@ -73,15 +77,92 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     }
 }
 
-pub fn main() -> u8 {
-    provide { ui.WindowHost } {
-        ui.app.run("MyCue Overlay", 560.0, 220.0, State {}, draw, on)
+priv fn panel_spec(stealth: bool) -> ui.app.WindowSpec {
+    ui.app.WindowSpec {
+        kind: ui.app.WindowKind.FloatingPanel {
+            size: ui.app.Size { w: 620.0, h: 210.0 },
+            origin: .None,
+            min: .Some(ui.app.Size { w: 420.0, h: 160.0 }),
+            focus: ui.PanelFocus.NonActivating,
+            ignores_mouse: false,
+            close: ui.app.ClosePolicy.Close,
+            visible: true,
+        },
+        theme: ui.tokens.Theme.Dark,
+        motion: ui.MotionPref.Full,
+        screen_share_private: stealth,
+        capacity: 256u64,
     }
 }
 
-test "overlay state transitions" {
+pub fn run_floating(move state: State) -> u8 needs { ui.WindowHost } {
+    let r = ui.app.Runner.open<ui.app.Main, Msg>()
+    defer r.close()
+    let s = move state
+    let opened = false
+    let clean = true
+    defer { if !clean { r.abort_turn() } }
+
+    while !r.should_exit() {
+        clean = false
+        r.sh.clear()
+        r.sh.window_with(ui.app.MAIN, "MyCue Overlay", panel_spec(s.stealth))
+        r.reconcile_windows()
+        if !opened {
+            if !r.is_open(ui.app.MAIN) { clean = true; return 2u8 }
+            opened = true
+        }
+        let pump = r.begin_pre_shell()
+        loop {
+            match move pump {
+                .Done => {
+                    if r.is_post_route() { break }
+                    if r.check_quit_after_step() { clean = true; return 0u8 }
+                    let qp = r.maybe_queue_quit()
+                    if !(qp is .Done) {
+                        pump = move qp
+                        continue
+                    }
+                    r.reconcile_wakes()
+                    r.begin_post_route()
+                    pump = r.poll_and_begin_route()
+                }
+                .Draw { slot } => {
+                    let leased = r.take_slot(slot)
+                    if move leased is .Some(lw) {
+                        defer r.restore_slot(slot, move lw)
+                        draw(s, mut lw.session.scene.draft)
+                    }
+                    pump = r.after_draw()
+                }
+                .On { slot, msg } => {
+                    let sink = r.begin_on_any(slot)
+                    on(mut s, move msg, mut sink)
+                    pump = r.end_on_any(slot, move sink)
+                }
+                .ShellChange { .. } => {
+                    pump = .Done
+                }
+            }
+        }
+        clean = true
+    }
+    0u8
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } {
+        run_floating(State {})
+    }
+}
+
+test "overlay state transitions and stealth spec" {
     let s = State {}
     assert s.stealth
     assert !s.listening
     assert s.sample_idx == 0u8
+    let spec_on = panel_spec(true)
+    let spec_off = panel_spec(false)
+    assert spec_on.screen_share_private
+    assert !spec_off.screen_share_private
 }
