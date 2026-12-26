@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "unit": "transcript-preprocessor",
+  "package": "transcript_preprocessor",
+  "entry": "transcript_preprocessor.main",
+  "source": "src/port.blood",
+  "cases": "cases/cases.jsonl",
+  "binary": "target/transcript_preprocessor",
+  "effects": [
+    "Pure"
+  ],
+  "original_cmd": "node --no-warnings blood/transcript-preprocessor/oracle.mjs",
+  "language": "typescript",
+  "original_file": "electron/rag/TranscriptPreprocessor.ts",
+  "function": "preprocessTranscript",
+  "protocol": "json-function",
+  "arity": 1
+}

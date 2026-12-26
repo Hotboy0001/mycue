@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "unit": "press-question-completion",
+  "original_cmd": "node --no-warnings blood/press-question-completion/oracle.mjs",
+  "recorded_at": 1798317813,
+  "tool_version": "0.5.0",
+  "cases_sha256": "a397396148e0fe6f529970076d4668bdc4c099a96be84e53405891036efac8d8",
+  "cases_count": 12,
+  "source_files": 8003,
+  "source_sha256": "af2c2846a50eb7f59b57098b31a8eb518143f36003f565151aae8567f1c3f3e6"
+}

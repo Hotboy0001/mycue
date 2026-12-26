@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "unit": "trigger-gate",
+  "verdict": "FAIL",
+  "passed": false,
+  "tool_version": "0.5.0",
+  "source_sha256": "9278f3a24c4729742d5c705412dbf11ce30dc77ba57965a262dc95daeb04a075",
+  "cases_sha256": "5b910f89d070e08f496d043bb0c84b82f561226c54a33eb2cf5af4e4500c1903",
+  "recording_status": "stale",
+  "compiler": "blood 0.0.23 (#d1b78d0b, store vintage #ce5d0f30)",
+  "verifier_sha256": "db5ef2878c6264c40374ca731b9188b7d2c5a899f76950e8562e36c8bbd8c87d",
+  "matched": 10,
+  "total": 10,
+  "differential_seed": 49821989712429057,
+  "differential_checked": 16,
+  "differential_matched": 16,
+  "created_at": 1798317968
+}

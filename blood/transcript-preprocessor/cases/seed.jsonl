@@ -1,0 +1,11 @@
+{"name":"empty_segments","input":"{\"fn\":\"preprocessTranscript\",\"args\":[[]]}"}
+{"name":"merge_and_question","input":"{\"fn\":\"preprocessTranscript\",\"args\":[[{\"speaker\":\"interviewer\",\"text\":\"uh how do we\",\"timestamp\":1000},{\"speaker\":\"interviewer\",\"text\":\"scale the audio cache?\",\"timestamp\":2500}]]}"}
+{"name":"no_merge_gap","input":"{\"fn\":\"preprocessTranscript\",\"args\":[[{\"speaker\":\"user\",\"text\":\"we decided to ship this feature\",\"timestamp\":1000},{\"speaker\":\"me\",\"text\":\"we will finish tests tomorrow\",\"timestamp\":9000}]]}"}
+{"name":"filler_and_repeat","input":"{\"fn\":\"preprocessTranscript\",\"args\":[[{\"speaker\":\"speaker\",\"text\":\"yeah yeah okay okay um let's review the the architecture plan\",\"timestamp\":1000}]]}"}
+{"name":"short_dropped","input":"{\"fn\":\"preprocessTranscript\",\"args\":[[{\"speaker\":\"user\",\"text\":\"um okay great\",\"timestamp\":1000}]]}"}
+{"name":"assistant_label","input":"{\"fn\":\"preprocessTranscript\",\"args\":[[{\"speaker\":\"natively\",\"text\":\"We should follow up before deadline tomorrow.\",\"timestamp\":500}]]}"}
+{"name":"custom_speaker_name","input":"{\"fn\":\"preprocessTranscript\",\"args\":[[{\"speaker\":\"Alice\",\"text\":\"We agreed on the API contract today.\",\"timestamp\":500}]]}"}
+{"name":"action_and_decision","input":"{\"fn\":\"preprocessTranscript\",\"args\":[[{\"speaker\":\"interviewer\",\"text\":\"We confirmed we will send the draft by next week.\",\"timestamp\":1000}]]}"}
+{"name":"punct_cleanup","input":"{\"fn\":\"preprocessTranscript\",\"args\":[[{\"speaker\":\"interviewer\",\"text\":\"Can you explain this ,, ??\",\"timestamp\":1000}]]}"}
+{"name":"estimate_tokens","input":"{\"fn\":\"estimateTokens\",\"args\":[\"Hello world!\"]}"}
+{"name":"wrong_fn","input":"{\"fn\":\"nope\",\"args\":[]}"}

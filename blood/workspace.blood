@@ -2,6 +2,10 @@ Workspace {
     members: [
         "hallucination-filter",
         "bm25",
+        "trigger-gate",
+        "press-question-completion",
+        "turn-coalescer",
+        "transcript-preprocessor",
         "overlay-proto",
     ]
 }

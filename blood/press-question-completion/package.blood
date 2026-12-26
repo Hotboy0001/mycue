@@ -1,0 +1,5 @@
+Package {
+    name: "press_question_completion"
+    version: "0.1.0"
+    entry: "press_question_completion.main"
+}

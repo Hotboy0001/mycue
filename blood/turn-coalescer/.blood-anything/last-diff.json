@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "unit": "turn-coalescer",
+  "passed": true,
+  "matched": 9,
+  "total": 9,
+  "source_sha256": "3bd2ebe70c42afdf555f85e9c25937777ee7c8409876c5a7466e1066b6cccdcd",
+  "cases_sha256": "621f817d6403fd29dc610b7057ca4d37e23341f82a59a9f810f1d705c4bae6ec",
+  "groups": []
+}

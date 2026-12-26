@@ -1,0 +1,12 @@
+{"name":"completes_live_interim","input":"{\"fn\":\"finalCompletesPressedQuestion\",\"args\":[{\"readAt\":1000,\"interimAt\":500,\"heardInterim\":\"application port\"},{\"text\":\"application portfolio with AWS services?\",\"timestamp\":3600}]}"}
+{"name":"too_late_live_interim","input":"{\"fn\":\"finalCompletesPressedQuestion\",\"args\":[{\"readAt\":1000,\"interimAt\":500,\"heardInterim\":\"application port\"},{\"text\":\"new unrelated question\",\"timestamp\":6500}]}"}
+{"name":"exact_boundary_live","input":"{\"fn\":\"finalCompletesPressedQuestion\",\"args\":[{\"readAt\":1000,\"interimAt\":0,\"heardInterim\":\"how do\"},{\"text\":\"how do you scale?\",\"timestamp\":6000}]}"}
+{"name":"quiet_press_inside","input":"{\"fn\":\"finalCompletesPressedQuestion\",\"args\":[{\"readAt\":1000,\"interimAt\":null,\"heardInterim\":\"\"},{\"text\":\"what is your design?\",\"timestamp\":2400}]}"}
+{"name":"quiet_press_outside","input":"{\"fn\":\"finalCompletesPressedQuestion\",\"args\":[{\"readAt\":1000,\"interimAt\":null,\"heardInterim\":\"\"},{\"text\":\"what is your design?\",\"timestamp\":2600}]}"}
+{"name":"stale_interim_uses_quiet","input":"{\"fn\":\"finalCompletesPressedQuestion\",\"args\":[{\"readAt\":5000,\"interimAt\":1000,\"heardInterim\":\"old interim\"},{\"text\":\"new sentence\",\"timestamp\":7000}]}"}
+{"name":"repeat_of_interim","input":"{\"fn\":\"finalCompletesPressedQuestion\",\"args\":[{\"readAt\":1000,\"interimAt\":500,\"heardInterim\":\"can you explain caching please\"},{\"text\":\"explain caching\",\"timestamp\":1500}]}"}
+{"name":"apostrophe_repeat","input":"{\"fn\":\"finalCompletesPressedQuestion\",\"args\":[{\"readAt\":1000,\"interimAt\":500,\"heardInterim\":\"don't stop there\"},{\"text\":\"dont stop\",\"timestamp\":1400}]}"}
+{"name":"negative_age","input":"{\"fn\":\"finalCompletesPressedQuestion\",\"args\":[{\"readAt\":2000,\"interimAt\":1500,\"heardInterim\":\"hello\"},{\"text\":\"hello world\",\"timestamp\":1900}]}"}
+{"name":"empty_final_text","input":"{\"fn\":\"finalCompletesPressedQuestion\",\"args\":[{\"readAt\":1000,\"interimAt\":500,\"heardInterim\":\"hello\"},{\"text\":\"...\",\"timestamp\":1500}]}"}
+{"name":"turkish_completes","input":"{\"fn\":\"finalCompletesPressedQuestion\",\"args\":[{\"readAt\":1000,\"interimAt\":500,\"heardInterim\":\"toplantı notları\"},{\"text\":\"toplantı notlarını paylaşır mısınız?\",\"timestamp\":2500}]}"}
+{"name":"wrong_fn","input":"{\"fn\":\"nope\",\"args\":[]}"}

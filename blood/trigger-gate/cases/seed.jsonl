@@ -1,0 +1,10 @@
+{"name":"throttle_inside_window","input":"{\"fn\":\"shouldThrottleTrigger\",\"args\":[{\"hasImages\":false,\"isSpeculative\":false,\"skipCooldown\":false,\"now\":1500,\"lastTriggerTime\":1000,\"triggerCooldown\":1000}]}"}
+{"name":"no_throttle_exact_boundary","input":"{\"fn\":\"shouldThrottleTrigger\",\"args\":[{\"hasImages\":false,\"isSpeculative\":false,\"skipCooldown\":false,\"now\":2000,\"lastTriggerTime\":1000,\"triggerCooldown\":1000}]}"}
+{"name":"no_throttle_past_window","input":"{\"fn\":\"shouldThrottleTrigger\",\"args\":[{\"hasImages\":false,\"isSpeculative\":false,\"skipCooldown\":false,\"now\":5000,\"lastTriggerTime\":1000,\"triggerCooldown\":1000}]}"}
+{"name":"bypass_images","input":"{\"fn\":\"shouldThrottleTrigger\",\"args\":[{\"hasImages\":true,\"isSpeculative\":false,\"skipCooldown\":false,\"now\":1100,\"lastTriggerTime\":1000,\"triggerCooldown\":5000}]}"}
+{"name":"bypass_speculative","input":"{\"fn\":\"shouldThrottleTrigger\",\"args\":[{\"hasImages\":false,\"isSpeculative\":true,\"skipCooldown\":false,\"now\":1100,\"lastTriggerTime\":1000,\"triggerCooldown\":5000}]}"}
+{"name":"bypass_skip","input":"{\"fn\":\"shouldThrottleTrigger\",\"args\":[{\"hasImages\":false,\"isSpeculative\":false,\"skipCooldown\":true,\"now\":1100,\"lastTriggerTime\":1000,\"triggerCooldown\":5000}]}"}
+{"name":"bypass_all","input":"{\"fn\":\"shouldThrottleTrigger\",\"args\":[{\"hasImages\":true,\"isSpeculative\":true,\"skipCooldown\":true,\"now\":1000,\"lastTriggerTime\":1000,\"triggerCooldown\":5000}]}"}
+{"name":"zero_cooldown","input":"{\"fn\":\"shouldThrottleTrigger\",\"args\":[{\"hasImages\":false,\"isSpeculative\":false,\"skipCooldown\":false,\"now\":1000,\"lastTriggerTime\":1000,\"triggerCooldown\":0}]}"}
+{"name":"clock_skew_backwards","input":"{\"fn\":\"shouldThrottleTrigger\",\"args\":[{\"hasImages\":false,\"isSpeculative\":false,\"skipCooldown\":false,\"now\":900,\"lastTriggerTime\":1000,\"triggerCooldown\":500}]}"}
+{"name":"wrong_fn","input":"{\"fn\":\"other\",\"args\":[]}"}

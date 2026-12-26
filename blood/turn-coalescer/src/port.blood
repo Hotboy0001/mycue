@@ -1,0 +1,210 @@
+// Blood port of electron/audio/openaiTranscriptTurnCoalescer.ts
+// Zero `unsafe`, pure state machine, explicit effects at the CLI boundary.
+
+namespace turn_coalescer
+
+pub struct Coalescer {
+    delta_accum: str,
+    completed_segments: Vec<str>,
+    awaiting_completion: bool,
+    awaited_completed: bool,
+}
+
+pub fn new_coalescer() -> Coalescer {
+    Coalescer {
+        delta_accum: "",
+        completed_segments: [],
+        awaiting_completion: false,
+        awaited_completed: false,
+    }
+}
+
+priv fn join_non_empty(segments: Vec<str>) -> str {
+    let out = std.bytes.Bytes.new()
+    let wrote = false
+    for s in segments {
+        let t = s.trim()
+        if !t.is_empty() {
+            if wrote {
+                out.push_byte(32u8)
+            }
+            out.push_str(t)
+            wrote = true
+        }
+    }
+    try { out.to_str()? } catch { _ => "" }
+}
+
+priv fn utf16_len(s: str) -> u64 {
+    let total: u64 = 0
+    for c in s.chars() {
+        if c > 65535u32 {
+            total = total + 2u64
+        } else {
+            total = total + 1u64
+        }
+    }
+    total
+}
+
+pub fn get_partial_text(c: Coalescer) -> Option<str> {
+    let joined = join_non_empty(c.completed_segments)
+    let trimmed_delta = c.delta_accum.trim()
+    let picked = if utf16_len(joined) >= utf16_len(trimmed_delta) { joined } else { c.delta_accum.trim() }
+    if picked.is_empty() { .None } else { .Some(picked) }
+}
+
+pub fn reset(mut c: Coalescer) {
+    c.delta_accum = ""
+    c.completed_segments = []
+    c.awaiting_completion = false
+    c.awaited_completed = false
+}
+
+priv fn take_final(mut c: Coalescer) -> Option<str> {
+    let text = get_partial_text(c)
+    reset(mut c)
+    text
+}
+
+pub fn on_speech_started(mut c: Coalescer) -> Option<str> {
+    c.awaiting_completion = false
+    c.awaited_completed = false
+    let orphan = take_final(mut c)
+    c.delta_accum = ""
+    c.completed_segments = []
+    orphan
+}
+
+pub fn on_delta(mut c: Coalescer, delta: str) -> Option<str> {
+    if !delta.is_empty() {
+        c.delta_accum.push(delta)
+    }
+    get_partial_text(c)
+}
+
+pub fn on_completed(mut c: Coalescer, transcript: str) -> Option<str> {
+    if c.awaiting_completion {
+        c.awaited_completed = true
+    }
+    let text = transcript.trim()
+    if !text.is_empty() {
+        c.completed_segments.push(text)
+        let joined = join_non_empty(c.completed_segments)
+        if utf16_len(joined) > utf16_len(c.delta_accum) {
+            c.delta_accum = move joined
+        }
+    }
+    get_partial_text(c)
+}
+
+pub fn on_speech_stopped(mut c: Coalescer) -> Option<str> {
+    let text = take_final(mut c)
+    c.awaiting_completion = text.is_none()
+    c.awaited_completed = false
+    text
+}
+
+pub fn take_awaited_final(mut c: Coalescer) -> Option<str> {
+    if !c.awaiting_completion || !c.awaited_completed {
+        return .None
+    }
+    c.awaiting_completion = false
+    c.awaited_completed = false
+    take_final(mut c)
+}
+
+pub fn flush(mut c: Coalescer) -> Option<str> {
+    take_final(mut c)
+}
+
+priv fn opt_str_to_json(v: Option<str>) -> std.json.Value {
+    match v {
+        .Some(s) => std.json.Value.Str { value: s.clone() },
+        .None => std.json.Value.Null,
+    }
+}
+
+pub fn port_replayTurnEvents(args: std.json.Value) -> std.json.Value {
+    let evs = args.at_view(0) ?? return response_ok(std.json.Value.List { items: std.buf.new() })
+    let c = new_coalescer()
+    let out: buf<std.json.Value> = std.buf.new()
+    match evs {
+        std.json.Value.List { items } => {
+            let n = std.buf.len(items)
+            let i: u64 = 0
+            while i < n {
+                let ev = std.buf.get(items, i)
+                let op = match ev.get_view("op") { .Some(v) => v.as_str() ?? "", .None => "" }
+                let text = match ev.get_view("text") { .Some(v) => v.as_str() ?? "", .None => "" }
+                match op {
+                    "start" => std.buf.push(mut out, opt_str_to_json(on_speech_started(mut c))),
+                    "delta" => std.buf.push(mut out, opt_str_to_json(on_delta(mut c, text))),
+                    "completed" => std.buf.push(mut out, opt_str_to_json(on_completed(mut c, text))),
+                    "stop" => std.buf.push(mut out, opt_str_to_json(on_speech_stopped(mut c))),
+                    "take_awaited" => std.buf.push(mut out, opt_str_to_json(take_awaited_final(mut c))),
+                    "flush" => std.buf.push(mut out, opt_str_to_json(flush(mut c))),
+                    "reset" => { reset(mut c); std.buf.push(mut out, std.json.Value.Null) },
+                    _ => {},
+                }
+                i = i + 1u64
+            }
+        },
+        _ => {},
+    }
+    response_ok(std.json.Value.List { items: move out })
+}
+
+priv fn response_ok(value: std.json.Value) -> std.json.Value {
+    let obj = std.json.object()
+    obj.push("ok", std.json.Value.Bool { value: true })
+    obj.push("value", value)
+    obj.push("stdout", std.json.Value.Str { value: "" })
+    obj.push("stderr", std.json.Value.Str { value: "" })
+    obj.finish()
+}
+
+priv fn response_err(kind: str, message: str) -> std.json.Value {
+    let err = std.json.object()
+    err.push("type", std.json.Value.Str { value: kind.clone() })
+    err.push("message", std.json.Value.Str { value: message.clone() })
+    let obj = std.json.object()
+    obj.push("ok", std.json.Value.Bool { value: false })
+    obj.push("error", err.finish())
+    obj.push("stdout", std.json.Value.Str { value: "" })
+    obj.push("stderr", std.json.Value.Str { value: "" })
+    obj.finish()
+}
+
+pub fn handle(request: std.json.Value) -> std.json.Value {
+    let name = request.get_view("fn") ?? return response_err("BadRequest", "missing fn")
+    let fn_name = name.as_str() ?? ""
+    let args = request.get_view("args") ?? std.json.Value.Null
+    match fn_name {
+        "replayTurnEvents" => port_replayTurnEvents(args),
+        _ => response_err("UnknownFunction", fn_name),
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let input = read_stdin()?
+    let request = std.json.Value.parse(input)?
+    let response = handle(request)
+    std.sys.Stdio.write_out(response.encode())?
+    0
+}
+
+priv fn read_stdin() -> str needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let buf = std.bytes.Bytes.new()
+    while std.sys.Stdio.read_in(mut buf)? > 0 {}
+    buf.to_str()?
+}
+
+test "turn coalescer stop-before-completed ordering" {
+    let c = new_coalescer()
+    assert on_speech_started(mut c).is_none()
+    assert on_speech_stopped(mut c).is_none()
+    let _p = on_completed(mut c, "How do you scale?")
+    let fin = take_awaited_final(mut c)
+    assert fin == .Some("How do you scale?")
+}

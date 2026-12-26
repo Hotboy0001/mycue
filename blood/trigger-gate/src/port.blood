@@ -1,0 +1,108 @@
+// Blood port of electron/llm/triggerGate.ts
+// Zero `unsafe`, pure predicate, explicit effects at the CLI boundary.
+
+namespace trigger_gate
+
+@derive(Copy)
+pub struct TriggerGateInput {
+    has_images: bool,
+    is_speculative: bool,
+    skip_cooldown: bool,
+    now: f64,
+    last_trigger_time: f64,
+    trigger_cooldown: f64,
+}
+
+pub fn should_throttle_trigger(input: TriggerGateInput) -> bool {
+    if input.has_images || input.is_speculative || input.skip_cooldown {
+        return false
+    }
+    (input.now - input.last_trigger_time) < input.trigger_cooldown
+}
+
+priv fn get_bool(obj: view std.json.Value, key: str) -> bool {
+    match obj.get_view(key) {
+        .Some(v) => v.as_bool() ?? false,
+        .None => false,
+    }
+}
+
+priv fn get_f64(obj: view std.json.Value, key: str) -> f64 {
+    match obj.get_view(key) {
+        .Some(v) => v.as_f64() ?? 0.0,
+        .None => 0.0,
+    }
+}
+
+pub fn port_shouldThrottleTrigger(args: std.json.Value) -> std.json.Value {
+    let arg0 = args.at_view(0) ?? return response_err("TypeError", "Cannot destructure property 'hasImages' of 'undefined' as it is undefined.")
+    let input = TriggerGateInput {
+        has_images: get_bool(arg0, "hasImages"),
+        is_speculative: get_bool(arg0, "isSpeculative"),
+        skip_cooldown: get_bool(arg0, "skipCooldown"),
+        now: get_f64(arg0, "now"),
+        last_trigger_time: get_f64(arg0, "lastTriggerTime"),
+        trigger_cooldown: get_f64(arg0, "triggerCooldown"),
+    }
+    response_ok(std.json.Value.Bool { value: should_throttle_trigger(input) })
+}
+
+priv fn response_ok(value: std.json.Value) -> std.json.Value {
+    let obj = std.json.object()
+    obj.push("ok", std.json.Value.Bool { value: true })
+    obj.push("value", value)
+    obj.push("stdout", std.json.Value.Str { value: "" })
+    obj.push("stderr", std.json.Value.Str { value: "" })
+    obj.finish()
+}
+
+priv fn response_err(kind: str, message: str) -> std.json.Value {
+    let err = std.json.object()
+    err.push("type", std.json.Value.Str { value: kind.clone() })
+    err.push("message", std.json.Value.Str { value: message.clone() })
+    let obj = std.json.object()
+    obj.push("ok", std.json.Value.Bool { value: false })
+    obj.push("error", err.finish())
+    obj.push("stdout", std.json.Value.Str { value: "" })
+    obj.push("stderr", std.json.Value.Str { value: "" })
+    obj.finish()
+}
+
+pub fn handle(request: std.json.Value) -> std.json.Value {
+    let name = request.get_view("fn") ?? return response_err("BadRequest", "missing fn")
+    let fn_name = name.as_str() ?? ""
+    let args = request.get_view("args") ?? std.json.Value.Null
+    match fn_name {
+        "shouldThrottleTrigger" => port_shouldThrottleTrigger(args),
+        _ => response_err("UnknownFunction", fn_name),
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let input = read_stdin()?
+    let request = std.json.Value.parse(input)?
+    let response = handle(request)
+    std.sys.Stdio.write_out(response.encode())?
+    0
+}
+
+priv fn read_stdin() -> str needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let buf = std.bytes.Bytes.new()
+    while std.sys.Stdio.read_in(mut buf)? > 0 {}
+    buf.to_str()?
+}
+
+test "trigger gate cooldown and bypasses" {
+    assert should_throttle_trigger(TriggerGateInput {
+        has_images: false, is_speculative: false, skip_cooldown: false,
+        now: 1500.0, last_trigger_time: 1000.0, trigger_cooldown: 1000.0,
+    })
+    assert !should_throttle_trigger(TriggerGateInput {
+        has_images: false, is_speculative: false, skip_cooldown: true,
+        now: 1500.0, last_trigger_time: 1000.0, trigger_cooldown: 1000.0,
+    })
+    assert !should_throttle_trigger(TriggerGateInput {
+        has_images: true, is_speculative: false, skip_cooldown: false,
+        now: 1000.0, last_trigger_time: 1000.0, trigger_cooldown: 5000.0,
+    })
+}

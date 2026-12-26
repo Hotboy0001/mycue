@@ -1,0 +1,5 @@
+Package {
+    name: "turn_coalescer"
+    version: "0.1.0"
+    entry: "turn_coalescer.main"
+}

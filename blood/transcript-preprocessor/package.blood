@@ -1,0 +1,5 @@
+Package {
+    name: "transcript_preprocessor"
+    version: "0.1.0"
+    entry: "transcript_preprocessor.main"
+}

@@ -1,0 +1,9 @@
+{"name":"stop_before_completed","input":"{\"fn\":\"replayTurnEvents\",\"args\":[[{\"op\":\"start\"},{\"op\":\"stop\"},{\"op\":\"delta\",\"text\":\"How do \"},{\"op\":\"delta\",\"text\":\"you scale?\"},{\"op\":\"completed\",\"text\":\"How do you scale?\"},{\"op\":\"take_awaited\"}]]}"}
+{"name":"completed_before_stop","input":"{\"fn\":\"replayTurnEvents\",\"args\":[[{\"op\":\"start\"},{\"op\":\"completed\",\"text\":\"Hello\"},{\"op\":\"completed\",\"text\":\"world\"},{\"op\":\"stop\"},{\"op\":\"take_awaited\"}]]}"}
+{"name":"orphan_on_next_start","input":"{\"fn\":\"replayTurnEvents\",\"args\":[[{\"op\":\"start\"},{\"op\":\"delta\",\"text\":\"Unfinished turn\"},{\"op\":\"start\"},{\"op\":\"stop\"}]]}"}
+{"name":"flush_and_reset","input":"{\"fn\":\"replayTurnEvents\",\"args\":[[{\"op\":\"delta\",\"text\":\"  partial  \"},{\"op\":\"flush\"},{\"op\":\"delta\",\"text\":\"discarded\"},{\"op\":\"reset\"},{\"op\":\"flush\"}]]}"}
+{"name":"completed_shorter_than_delta","input":"{\"fn\":\"replayTurnEvents\",\"args\":[[{\"op\":\"start\"},{\"op\":\"delta\",\"text\":\"longer delta stream here\"},{\"op\":\"completed\",\"text\":\"short\"},{\"op\":\"stop\"}]]}"}
+{"name":"completed_longer_than_delta","input":"{\"fn\":\"replayTurnEvents\",\"args\":[[{\"op\":\"start\"},{\"op\":\"delta\",\"text\":\"hi\"},{\"op\":\"completed\",\"text\":\"hello\"},{\"op\":\"completed\",\"text\":\"there\"},{\"op\":\"stop\"}]]}"}
+{"name":"turkish_deltas","input":"{\"fn\":\"replayTurnEvents\",\"args\":[[{\"op\":\"start\"},{\"op\":\"delta\",\"text\":\"Merhaba, \"},{\"op\":\"delta\",\"text\":\"İstanbul\"},{\"op\":\"stop\"}]]}"}
+{"name":"empty_events","input":"{\"fn\":\"replayTurnEvents\",\"args\":[[]]}"}
+{"name":"wrong_fn","input":"{\"fn\":\"nope\",\"args\":[]}"}

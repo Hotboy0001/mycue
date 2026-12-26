@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "unit": "turn-coalescer",
+  "verdict": "FAIL",
+  "passed": false,
+  "tool_version": "0.5.0",
+  "source_sha256": "3bd2ebe70c42afdf555f85e9c25937777ee7c8409876c5a7466e1066b6cccdcd",
+  "cases_sha256": "621f817d6403fd29dc610b7057ca4d37e23341f82a59a9f810f1d705c4bae6ec",
+  "recording_status": "stale",
+  "compiler": "blood 0.0.23 (#d1b78d0b, store vintage #ce5d0f30)",
+  "verifier_sha256": "db5ef2878c6264c40374ca731b9188b7d2c5a899f76950e8562e36c8bbd8c87d",
+  "matched": 9,
+  "total": 9,
+  "differential_seed": 49821989712429057,
+  "differential_checked": 16,
+  "differential_matched": 16,
+  "created_at": 1798317997
+}

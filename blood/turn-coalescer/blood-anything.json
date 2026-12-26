@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "unit": "turn-coalescer",
+  "package": "turn_coalescer",
+  "entry": "turn_coalescer.main",
+  "source": "src/port.blood",
+  "cases": "cases/cases.jsonl",
+  "binary": "target/turn_coalescer",
+  "effects": [
+    "Pure"
+  ],
+  "original_cmd": "node --no-warnings blood/turn-coalescer/oracle.mjs",
+  "language": "typescript",
+  "original_file": "electron/audio/openaiTranscriptTurnCoalescer.ts",
+  "function": "replayTurnEvents",
+  "protocol": "json-function",
+  "arity": 1
+}

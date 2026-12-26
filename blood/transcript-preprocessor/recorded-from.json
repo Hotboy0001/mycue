@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "unit": "transcript-preprocessor",
+  "original_cmd": "node --no-warnings blood/transcript-preprocessor/oracle.mjs",
+  "recorded_at": 1798317840,
+  "tool_version": "0.5.0",
+  "cases_sha256": "3a1c4af2aea6c6129abed00b477e2d433150d015c0d2fa054c7e4945bfebc6f1",
+  "cases_count": 11,
+  "source_files": 8003,
+  "source_sha256": "dc6444d2d05a797b86527eec72e248a42c612495e7a54c5d30a8a0dd0f2f2de0"
+}

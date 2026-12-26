@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "unit": "press-question-completion",
+  "package": "press_question_completion",
+  "entry": "press_question_completion.main",
+  "source": "src/port.blood",
+  "cases": "cases/cases.jsonl",
+  "binary": "target/press_question_completion",
+  "effects": [
+    "Pure"
+  ],
+  "original_cmd": "node --no-warnings blood/press-question-completion/oracle.mjs",
+  "language": "typescript",
+  "original_file": "electron/llm/pressQuestionCompletion.ts",
+  "function": "finalCompletesPressedQuestion",
+  "protocol": "json-function",
+  "arity": 2
+}

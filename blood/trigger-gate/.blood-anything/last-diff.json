@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "unit": "trigger-gate",
+  "passed": true,
+  "matched": 10,
+  "total": 10,
+  "source_sha256": "9278f3a24c4729742d5c705412dbf11ce30dc77ba57965a262dc95daeb04a075",
+  "cases_sha256": "5b910f89d070e08f496d043bb0c84b82f561226c54a33eb2cf5af4e4500c1903",
+  "groups": []
+}

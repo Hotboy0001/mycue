@@ -6,3 +6,25 @@
 {"ts":1798315154,"action":"record","unit":"bm25","status":"ok","detail":"23 cases (0 edge) sha256 793a0b815fc4"}
 {"ts":1798315188,"action":"record","unit":"bm25","status":"ok","detail":"23 cases (0 edge) sha256 22dc19dc7499"}
 {"ts":1798315287,"action":"diff","unit":"bm25","status":"fail","detail":"22/23 cases matched"}
+{"ts":1798317725,"action":"bridge","unit":"trigger-gate","status":"ok","detail":"scaffolded package trigger_gate (json-function)"}
+{"ts":1798317725,"action":"bridge","unit":"press-question-completion","status":"ok","detail":"scaffolded package press_question_completion (json-function)"}
+{"ts":1798317725,"action":"bridge","unit":"turn-coalescer","status":"ok","detail":"scaffolded package turn_coalescer (json-function)"}
+{"ts":1798317725,"action":"bridge","unit":"transcript-preprocessor","status":"ok","detail":"scaffolded package transcript_preprocessor (json-function)"}
+{"ts":1798317798,"action":"record","unit":"trigger-gate","status":"ok","detail":"10 cases (0 edge) sha256 5b910f89d070"}
+{"ts":1798317813,"action":"record","unit":"press-question-completion","status":"ok","detail":"12 cases (0 edge) sha256 a397396148e0"}
+{"ts":1798317827,"action":"record","unit":"turn-coalescer","status":"ok","detail":"9 cases (0 edge) sha256 621f817d6403"}
+{"ts":1798317840,"action":"record","unit":"transcript-preprocessor","status":"ok","detail":"11 cases (0 edge) sha256 3a1c4af2aea6"}
+{"ts":1798317851,"action":"diff","unit":"trigger-gate","status":"pass","detail":"10/10 cases matched"}
+{"ts":1798317851,"action":"canary","unit":"trigger-gate","status":"pass","detail":"10/10 real accepted, 10/10 altered output rejected, 10/10 altered exit rejected"}
+{"ts":1798317852,"action":"diff","unit":"press-question-completion","status":"pass","detail":"12/12 cases matched"}
+{"ts":1798317852,"action":"canary","unit":"press-question-completion","status":"pass","detail":"12/12 real accepted, 12/12 altered output rejected, 12/12 altered exit rejected"}
+{"ts":1798317853,"action":"diff","unit":"turn-coalescer","status":"pass","detail":"9/9 cases matched"}
+{"ts":1798317853,"action":"canary","unit":"turn-coalescer","status":"pass","detail":"9/9 real accepted, 9/9 altered output rejected, 9/9 altered exit rejected"}
+{"ts":1798317854,"action":"diff","unit":"transcript-preprocessor","status":"fail","detail":"10/11 cases matched"}
+{"ts":1798317862,"action":"diff","unit":"transcript-preprocessor","status":"fail","detail":"10/11 cases matched"}
+{"ts":1798317869,"action":"diff","unit":"transcript-preprocessor","status":"pass","detail":"11/11 cases matched"}
+{"ts":1798317870,"action":"canary","unit":"transcript-preprocessor","status":"pass","detail":"11/11 real accepted, 11/11 altered output rejected, 11/11 altered exit rejected"}
+{"ts":1798317955,"action":"diff","unit":"trigger-gate","status":"pass","detail":"10/10 cases matched"}
+{"ts":1798317970,"action":"diff","unit":"press-question-completion","status":"pass","detail":"12/12 cases matched"}
+{"ts":1798317984,"action":"diff","unit":"turn-coalescer","status":"pass","detail":"9/9 cases matched"}
+{"ts":1798317998,"action":"diff","unit":"transcript-preprocessor","status":"pass","detail":"11/11 cases matched"}

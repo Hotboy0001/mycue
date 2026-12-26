@@ -1,0 +1,430 @@
+// Blood port of electron/rag/TranscriptPreprocessor.ts
+// Zero `unsafe`, pure transcript cleaning & semantic tagging, explicit CLI effects.
+
+namespace transcript_preprocessor
+
+pub struct RawSegment {
+    speaker: str,
+    text: str,
+    timestamp: i64,
+}
+
+pub struct CleanedSegment {
+    speaker: str,
+    text: str,
+    start_ms: i64,
+    end_ms: i64,
+    is_question: bool,
+    is_decision: bool,
+    is_action_item: bool,
+}
+
+priv fn is_ascii_upper(b: u8) -> bool {
+    b >= 65u8 && b <= 90u8
+}
+
+priv fn is_ascii_word(b: u8) -> bool {
+    (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) || b == 95u8
+}
+
+priv fn is_punct(b: u8) -> bool {
+    b == 46u8 || b == 44u8 || b == 33u8 || b == 63u8 || b == 59u8 || b == 58u8
+}
+
+priv fn to_ascii_lower(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    let n = s.len()
+    while i < n {
+        let b = s.byte(i)
+        if is_ascii_upper(b) {
+            out.push_byte(b + 32u8)
+        } else {
+            out.push_byte(b)
+        }
+        i = i + 1u64
+    }
+    try { out.to_str()? } catch { _ => s.clone() }
+}
+
+priv fn is_filler_or_ack(norm: str) -> bool {
+    match norm {
+        "uh" | "um" | "ah" | "hmm" | "hm" | "er" | "erm"
+        | "like" | "basically" | "actually" | "so" | "well" | "anyway" | "anyways"
+        | "okay" | "ok" | "yeah" | "yes" | "right" | "sure"
+        | "gotcha" | "uh-huh" | "mm-hmm" | "mhm"
+        | "cool" | "great" | "nice" | "perfect" | "alright" => true,
+        _ => false,
+    }
+}
+
+priv fn strip_punct_chars(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    let n = s.len()
+    while i < n {
+        let b = s.byte(i)
+        if !is_punct(b) {
+            out.push_byte(b)
+        }
+        i = i + 1u64
+    }
+    try { out.to_str()? } catch { _ => "" }
+}
+
+priv fn has_word_boundary_match(lower: str, needle: str) -> bool {
+    let start: u64 = 0
+    let n = lower.len()
+    let m = needle.len()
+    if m == 0u64 || m > n {
+        return false
+    }
+    while start + m <= n {
+        let pos = try { lower.find_from(needle, start)? } catch { _ => { return false } }
+        let left_ok = if pos == 0u64 { true } else { !is_ascii_word(lower.byte(pos - 1u64)) }
+        let right_idx = pos + m
+        let right_ok = if right_idx >= n { true } else { !is_ascii_word(lower.byte(right_idx)) }
+        if left_ok && right_ok {
+            return true
+        }
+        start = pos + 1u64
+    }
+    false
+}
+
+priv fn starts_with_word(lower: str, needle: str) -> bool {
+    if !lower.starts_with(needle) {
+        return false
+    }
+    let m = needle.len()
+    if m >= lower.len() { true } else { !is_ascii_word(lower.byte(m)) }
+}
+
+priv fn clean_text(text: str) -> str {
+    let trimmed = text.trim()
+    let raw_words = trimmed.split(" ")
+    // Filter empty pieces and collapse immediate duplicate words (case-insensitive)
+    let dedup: Vec<str> = []
+    let last_lower = ""
+    for w in raw_words {
+        let wt = w.trim()
+        if wt.is_empty() {
+            continue
+        }
+        let wl = to_ascii_lower(wt)
+        if !dedup.is_empty() && wl == last_lower {
+            continue
+        }
+        last_lower = move wl
+        dedup.push(wt.clone())
+    }
+
+    // Filter single-word fillers & acknowledgements
+    let kept: Vec<str> = []
+    for w in dedup {
+        let norm = strip_punct_chars(to_ascii_lower(w))
+        if !is_filler_or_ack(norm) {
+            kept.push(w.clone())
+        }
+    }
+
+    let joined = std.text.join(kept, " ")
+    // Remove spaces before punctuation & collapse consecutive punctuation chars
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    let n = joined.len()
+    let prev_punct = false
+    let prev_space = false
+    while i < n {
+        let b = joined.byte(i)
+        if is_punct(b) {
+            // Trim trailing space before punctuation
+            if prev_space && out.len() > 0u64 {
+                let last_trim = out.len() - 1u64
+                let kept_bytes = out.view_of()[0..last_trim]
+                let rebuilt = std.bytes.Bytes.new()
+                rebuilt.push_bytes(kept_bytes)
+                out = move rebuilt
+                prev_space = false
+            }
+            let last_is_punct = out.len() > 0u64 && is_punct(out.byte(out.len() - 1u64))
+            if last_is_punct {
+                // JS `replace(/([.,!?;:])+/g, '$1')` keeps the LAST char in the run.
+                let kept_bytes = out.view_of()[0..(out.len() - 1u64)]
+                let rebuilt = std.bytes.Bytes.new()
+                rebuilt.push_bytes(kept_bytes)
+                rebuilt.push_byte(b)
+                out = move rebuilt
+            } else {
+                out.push_byte(b)
+            }
+            prev_punct = true
+        } else if b == 32u8 {
+            if !prev_space && out.len() > 0u64 {
+                out.push_byte(32u8)
+                prev_space = true
+            }
+            prev_punct = false
+        } else {
+            out.push_byte(b)
+            prev_punct = false
+            prev_space = false
+        }
+        i = i + 1u64
+    }
+    let res = try { out.to_str()? } catch { _ => "" }
+    res.trim()
+}
+
+priv fn normalize_speaker(speaker: str) -> str {
+    let lower = to_ascii_lower(speaker)
+    match lower {
+        "interviewer" | "speaker" => "Speaker",
+        "user" | "me" => "You",
+        "assistant" | "natively" => "Natively",
+        _ => speaker.clone(),
+    }
+}
+
+priv fn detect_question(text: str) -> bool {
+    if text.ends_with("?") {
+        return true
+    }
+    let lower = to_ascii_lower(text)
+    starts_with_word(lower, "what")
+        || starts_with_word(lower, "who")
+        || starts_with_word(lower, "when")
+        || starts_with_word(lower, "where")
+        || starts_with_word(lower, "why")
+        || starts_with_word(lower, "how")
+        || starts_with_word(lower, "can")
+        || starts_with_word(lower, "could")
+        || starts_with_word(lower, "would")
+        || starts_with_word(lower, "should")
+        || starts_with_word(lower, "is")
+        || starts_with_word(lower, "are")
+        || starts_with_word(lower, "do")
+        || starts_with_word(lower, "does")
+        || starts_with_word(lower, "did")
+}
+
+priv fn detect_decision(text: str) -> bool {
+    let lower = to_ascii_lower(text)
+    has_word_boundary_match(lower, "decided")
+        || has_word_boundary_match(lower, "agreed")
+        || has_word_boundary_match(lower, "confirmed")
+        || has_word_boundary_match(lower, "approved")
+        || has_word_boundary_match(lower, "let's go with")
+        || has_word_boundary_match(lower, "we'll do")
+        || has_word_boundary_match(lower, "going with")
+}
+
+priv fn detect_action_item(text: str) -> bool {
+    let lower = to_ascii_lower(text)
+    has_word_boundary_match(lower, "will")
+        || has_word_boundary_match(lower, "going to")
+        || has_word_boundary_match(lower, "need to")
+        || has_word_boundary_match(lower, "should")
+        || has_word_boundary_match(lower, "must")
+        || has_word_boundary_match(lower, "action item")
+        || has_word_boundary_match(lower, "todo")
+        || has_word_boundary_match(lower, "follow up")
+        || has_word_boundary_match(lower, "follow-up")
+        || has_word_boundary_match(lower, "by")
+        || has_word_boundary_match(lower, "before")
+        || has_word_boundary_match(lower, "deadline")
+        || has_word_boundary_match(lower, "next week")
+        || has_word_boundary_match(lower, "tomorrow")
+        || has_word_boundary_match(lower, "end of day")
+        || has_word_boundary_match(lower, "eod")
+}
+
+priv fn count_words(text: str) -> u64 {
+    let count: u64 = 0
+    for w in text.split(" ") {
+        if !w.trim().is_empty() {
+            count = count + 1u64
+        }
+    }
+    count
+}
+
+pub fn preprocess_transcript(segments: Vec<RawSegment>) -> Vec<CleanedSegment> {
+    if segments.is_empty() {
+        return []
+    }
+
+    let merged_speaker: Vec<str> = []
+    let merged_text: Vec<str> = []
+    let merged_start: Vec<i64> = []
+    let merged_end: Vec<i64> = []
+
+    let cur_speaker = segments[0].speaker.clone()
+    let cur_text = segments[0].text.clone()
+    let cur_start = segments[0].timestamp
+    let cur_end = segments[0].timestamp
+
+    let i: u64 = 1
+    let n = segments.len()
+    while i < n {
+        let seg = segments[i]
+        let gap = seg.timestamp - cur_end
+        if seg.speaker == cur_speaker && gap < 5000i64 {
+            cur_text.push(" ")
+            cur_text.push(seg.text)
+            cur_end = seg.timestamp
+        } else {
+            merged_speaker.push(move cur_speaker)
+            merged_text.push(move cur_text)
+            merged_start.push(cur_start)
+            merged_end.push(cur_end)
+            cur_speaker = seg.speaker.clone()
+            cur_text = seg.text.clone()
+            cur_start = seg.timestamp
+            cur_end = seg.timestamp
+        }
+        i = i + 1u64
+    }
+    merged_speaker.push(move cur_speaker)
+    merged_text.push(move cur_text)
+    merged_start.push(cur_start)
+    merged_end.push(cur_end)
+
+    let out: Vec<CleanedSegment> = []
+    let m = merged_speaker.len()
+    let j: u64 = 0
+    while j < m {
+        let text = clean_text(merged_text[j])
+        if count_words(text) >= 3u64 {
+            let is_q = detect_question(text)
+            let is_d = detect_decision(text)
+            let is_a = detect_action_item(text)
+            out.push(CleanedSegment {
+                speaker: normalize_speaker(merged_speaker[j]),
+                text: move text,
+                start_ms: merged_start[j],
+                end_ms: merged_end[j],
+                is_question: is_q,
+                is_decision: is_d,
+                is_action_item: is_a,
+            })
+        }
+        j = j + 1u64
+    }
+    out
+}
+
+pub fn estimate_tokens(text: str) -> i64 {
+    let total16: i64 = 0
+    for c in text.chars() {
+        if c > 65535u32 {
+            total16 = total16 + 2i64
+        } else {
+            total16 = total16 + 1i64
+        }
+    }
+    (total16 + 3i64) / 4i64
+}
+
+priv fn parse_segments(val: view std.json.Value) -> Vec<RawSegment> {
+    let out: Vec<RawSegment> = []
+    match val {
+        std.json.Value.List { items } => {
+            let n = std.buf.len(items)
+            let i: u64 = 0
+            while i < n {
+                let it = std.buf.get(items, i)
+                let speaker = match it.get_view("speaker") { .Some(v) => v.as_str() ?? "", .None => "" }
+                let text = match it.get_view("text") { .Some(v) => v.as_str() ?? "", .None => "" }
+                let ts = match it.get_view("timestamp") { .Some(v) => v.as_i64() ?? 0i64, .None => 0i64 }
+                out.push(RawSegment { speaker: move speaker, text: move text, timestamp: ts })
+                i = i + 1u64
+            }
+        },
+        _ => {},
+    }
+    out
+}
+
+priv fn cleaned_to_json(items: Vec<CleanedSegment>) -> std.json.Value {
+    let out: buf<std.json.Value> = std.buf.new()
+    for s in items {
+        let obj = std.json.object()
+        obj.push("speaker", std.json.Value.Str { value: s.speaker.clone() })
+        obj.push("text", std.json.Value.Str { value: s.text.clone() })
+        obj.push("startMs", std.json.Value.from_i64(s.start_ms))
+        obj.push("endMs", std.json.Value.from_i64(s.end_ms))
+        obj.push("isQuestion", std.json.Value.Bool { value: s.is_question })
+        obj.push("isDecision", std.json.Value.Bool { value: s.is_decision })
+        obj.push("isActionItem", std.json.Value.Bool { value: s.is_action_item })
+        std.buf.push(mut out, obj.finish())
+    }
+    std.json.Value.List { items: move out }
+}
+
+priv fn response_ok(value: std.json.Value) -> std.json.Value {
+    let obj = std.json.object()
+    obj.push("ok", std.json.Value.Bool { value: true })
+    obj.push("value", value)
+    obj.push("stdout", std.json.Value.Str { value: "" })
+    obj.push("stderr", std.json.Value.Str { value: "" })
+    obj.finish()
+}
+
+priv fn response_err(kind: str, message: str) -> std.json.Value {
+    let err = std.json.object()
+    err.push("type", std.json.Value.Str { value: kind.clone() })
+    err.push("message", std.json.Value.Str { value: message.clone() })
+    let obj = std.json.object()
+    obj.push("ok", std.json.Value.Bool { value: false })
+    obj.push("error", err.finish())
+    obj.push("stdout", std.json.Value.Str { value: "" })
+    obj.push("stderr", std.json.Value.Str { value: "" })
+    obj.finish()
+}
+
+pub fn handle(request: std.json.Value) -> std.json.Value {
+    let name = request.get_view("fn") ?? return response_err("BadRequest", "missing fn")
+    let fn_name = name.as_str() ?? ""
+    let args = request.get_view("args") ?? std.json.Value.Null
+    match fn_name {
+        "preprocessTranscript" => {
+            let a0 = args.at_view(0) ?? return response_err("TypeError", "Cannot read properties of undefined (reading 'length')")
+            if !a0.is_array() {
+                return response_err("TypeError", "segments is not an array")
+            }
+            response_ok(cleaned_to_json(preprocess_transcript(parse_segments(a0))))
+        },
+        "estimateTokens" => {
+            let text = match args.at_view(0) { .Some(v) => v.as_str() ?? "", .None => "" }
+            response_ok(std.json.Value.from_i64(estimate_tokens(text)))
+        },
+        _ => response_err("UnknownFunction", fn_name),
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let input = read_stdin()?
+    let request = std.json.Value.parse(input)?
+    let response = handle(request)
+    std.sys.Stdio.write_out(response.encode())?
+    0
+}
+
+priv fn read_stdin() -> str needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let buf = std.bytes.Bytes.new()
+    while std.sys.Stdio.read_in(mut buf)? > 0 {}
+    buf.to_str()?
+}
+
+test "preprocess merges, cleans, and detects markers" {
+    let segs: Vec<RawSegment> = [
+        RawSegment { speaker: "interviewer", text: "uh how do we", timestamp: 1000i64 },
+        RawSegment { speaker: "interviewer", text: "scale the audio cache?", timestamp: 2500i64 },
+    ]
+    let res = preprocess_transcript(segs)
+    assert res.len() == 1
+    assert res[0].speaker == "Speaker"
+    assert res[0].is_question
+    assert estimate_tokens("Hello world!") == 3i64
+}

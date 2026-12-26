@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "unit": "trigger-gate",
+  "package": "trigger_gate",
+  "entry": "trigger_gate.main",
+  "source": "src/port.blood",
+  "cases": "cases/cases.jsonl",
+  "binary": "target/trigger_gate",
+  "effects": [
+    "Pure"
+  ],
+  "original_cmd": "node --no-warnings blood/trigger-gate/oracle.mjs",
+  "language": "typescript",
+  "original_file": "electron/llm/triggerGate.ts",
+  "function": "shouldThrottleTrigger",
+  "protocol": "json-function",
+  "arity": 1
+}

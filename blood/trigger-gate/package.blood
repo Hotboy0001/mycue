@@ -1,0 +1,5 @@
+Package {
+    name: "trigger_gate"
+    version: "0.1.0"
+    entry: "trigger_gate.main"
+}

@@ -63,10 +63,10 @@ Sistemde doğrulanan araçlar: `blood 0.0.23`, `blood-anything 0.5.0`, `clang`, 
 | --- | --- | --- | --- |
 | 1 | `electron/audio/whisper/hallucinationFilter.ts` | STT uydurma kelime, ünlem, köşeli etiket ve Unicode filtreleri | **PASS** (`blood/hallucination-filter`, 8.6 KB, 56/56 diff, 11/11 gate) |
 | 2 | `electron/context-intelligence/retrieval/bm25.ts` | Belge sıralaması, skor, boş belge ve Unicode | **22/23 bit-birebir** (`blood/bm25`, 12.1 KB, 16/16 held-out diff PASS; `case-18`: `std.f64.ln` 1-ULP farkı) |
-| 3 | `electron/audio/openaiTranscriptTurnCoalescer.ts` | Parçalı transcript olaylarını birleştirme | Sırada |
-| 4 | `electron/llm/triggerGate.ts` | Cevap tetikleme koşulları | Sırada |
-| 5 | `electron/llm/pressQuestionCompletion.ts` | Tamamlanan soru ve takip akışı | Sırada |
-| 6 | `electron/rag/TranscriptPreprocessor.ts` | Arama için transkript hazırlığı | Sırada |
+| 3 | `electron/audio/openaiTranscriptTurnCoalescer.ts` | Parçalı transcript olaylarını birleştirme | **PASS** (`blood/turn-coalescer`, 6.5 KB, 9/9 diff + fuzz düzeltmesi) |
+| 4 | `electron/llm/triggerGate.ts` | Cevap tetikleme koşulları | **PASS** (`blood/trigger-gate`, 3.9 KB, 10/10 diff, 16/16 held-out PASS) |
+| 5 | `electron/llm/pressQuestionCompletion.ts` | Tamamlanan soru ve takip akışı | **PASS** (`blood/press-question-completion`, 5.9 KB, 12/12 diff + null guard) |
+| 6 | `electron/rag/TranscriptPreprocessor.ts` | Arama için transkript hazırlığı | **PASS** (`blood/transcript-preprocessor`, 14.1 KB, 11/11 diff + noktalama/tip guard) |
 
 Her modülde:
 1. `blood-anything bridge` ile birim iskeleti oluştur.
