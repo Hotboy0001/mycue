@@ -1,0 +1,5 @@
+Package {
+    name: "bm25"
+    version: "0.1.0"
+    entry: "bm25.main"
+}

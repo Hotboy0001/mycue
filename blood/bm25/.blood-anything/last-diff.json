@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "unit": "bm25",
+  "passed": false,
+  "matched": 22,
+  "total": 23,
+  "source_sha256": "5e1922a3620e6d1f64d1b23ec50f5c8557e9dd398dbed26b2c960828c43aeb4f",
+  "cases_sha256": "22dc19dc7499570574504246e2d9244d3a8ac6748d640f3ce36eac416edf7c39",
+  "groups": [
+    {
+      "id": "9e2c4d9b",
+      "category": "value",
+      "count": 1,
+      "first_case": "case-18"
+    }
+  ]
+}

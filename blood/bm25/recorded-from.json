@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "unit": "bm25",
+  "original_cmd": "node --no-warnings blood/bm25/oracle.mjs",
+  "recorded_at": 1798315188,
+  "tool_version": "0.5.0",
+  "cases_sha256": "22dc19dc7499570574504246e2d9244d3a8ac6748d640f3ce36eac416edf7c39",
+  "cases_count": 23,
+  "source_files": 8003,
+  "source_sha256": "1b9afcc322087993dcc9c968fdb186a0ea9fdd089643eae39f95c983ab6f1119"
+}

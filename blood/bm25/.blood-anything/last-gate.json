@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "unit": "bm25",
+  "verdict": "FAIL",
+  "passed": false,
+  "tool_version": "0.5.0",
+  "source_sha256": "5e1922a3620e6d1f64d1b23ec50f5c8557e9dd398dbed26b2c960828c43aeb4f",
+  "cases_sha256": "22dc19dc7499570574504246e2d9244d3a8ac6748d640f3ce36eac416edf7c39",
+  "recording_status": "stale",
+  "compiler": "blood 0.0.23 (#d1b78d0b, store vintage #ce5d0f30)",
+  "verifier_sha256": "db5ef2878c6264c40374ca731b9188b7d2c5a899f76950e8562e36c8bbd8c87d",
+  "matched": 22,
+  "total": 23,
+  "differential_seed": 49821989712429057,
+  "differential_checked": 16,
+  "differential_matched": 16,
+  "created_at": 1798315356
+}

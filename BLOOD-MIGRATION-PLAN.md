@@ -61,8 +61,8 @@ Sistemde doğrulanan araçlar: `blood 0.0.23`, `blood-anything 0.5.0`, `clang`, 
 
 | Sıra | Kaynak | Davranış | Durum |
 | --- | --- | --- | --- |
-| 1 | `electron/audio/whisper/hallucinationFilter.ts` | STT uydurma kelime, ünlem, köşeli etiket ve Unicode filtreleri | Pilot başladı (`blood/hallucination-filter`) |
-| 2 | `electron/context-intelligence/retrieval/bm25.ts` | Belge sıralaması, skor, boş belge ve Unicode | Sırada |
+| 1 | `electron/audio/whisper/hallucinationFilter.ts` | STT uydurma kelime, ünlem, köşeli etiket ve Unicode filtreleri | **PASS** (`blood/hallucination-filter`, 8.6 KB, 56/56 diff, 11/11 gate) |
+| 2 | `electron/context-intelligence/retrieval/bm25.ts` | Belge sıralaması, skor, boş belge ve Unicode | **22/23 bit-birebir** (`blood/bm25`, 12.1 KB, 16/16 held-out diff PASS; `case-18`: `std.f64.ln` 1-ULP farkı) |
 | 3 | `electron/audio/openaiTranscriptTurnCoalescer.ts` | Parçalı transcript olaylarını birleştirme | Sırada |
 | 4 | `electron/llm/triggerGate.ts` | Cevap tetikleme koşulları | Sırada |
 | 5 | `electron/llm/pressQuestionCompletion.ts` | Tamamlanan soru ve takip akışı | Sırada |

@@ -1,0 +1,23 @@
+{"name":"tok_basic","input":"{\"fn\":\"tokenize\",\"args\":[\"Hello World! This is a v2 test.\"]}"}
+{"name":"tok_apostrophe","input":"{\"fn\":\"tokenize\",\"args\":[\"John's API’s don't fail\"]}"}
+{"name":"tok_short_nums","input":"{\"fn\":\"tokenize\",\"args\":[\"a to be v2 13 l5 x 9\"]}"}
+{"name":"tok_tr","input":"{\"fn\":\"tokenize\",\"args\":[\"İstanbul'da toplantı notları 2026\"]}"}
+{"name":"tok_hyphen","input":"{\"fn\":\"tokenize\",\"args\":[\"zero-copy real-time audio-pipeline\"]}"}
+{"name":"tok_empty","input":"{\"fn\":\"tokenize\",\"args\":[\"\"]}"}
+{"name":"tok_punct","input":"{\"fn\":\"tokenize\",\"args\":[\"!!! ... --- ???\"]}"}
+{"name":"tok_cjk","input":"{\"fn\":\"tokenize\",\"args\":[\"日本語テスト 123\"]}"}
+{"name":"score_empty_docs","input":"{\"fn\":\"score\",\"args\":[[],\"rust audio\"]}"}
+{"name":"score_empty_query","input":"{\"fn\":\"score\",\"args\":[[{\"id\":\"d1\",\"text\":\"rust audio engine\"}],\"\"]}"}
+{"name":"score_basic","input":"{\"fn\":\"score\",\"args\":[[{\"id\":\"d1\",\"text\":\"rust audio capture engine\"},{\"id\":\"d2\",\"text\":\"react overlay renderer window\"},{\"id\":\"d3\",\"text\":\"audio audio whisper transcription\"}],\"audio capture\"]}"}
+{"name":"score_norm_basic","input":"{\"fn\":\"scoreNormalized\",\"args\":[[{\"id\":\"d1\",\"text\":\"rust audio capture engine\"},{\"id\":\"d2\",\"text\":\"react overlay renderer window\"},{\"id\":\"d3\",\"text\":\"audio audio whisper transcription\"}],\"audio capture\"]}"}
+{"name":"score_norm_zero","input":"{\"fn\":\"scoreNormalized\",\"args\":[[{\"id\":\"d1\",\"text\":\"alpha beta gamma\"},{\"id\":\"d2\",\"text\":\"delta epsilon zeta\"}],\"quantum\"]}"}
+{"name":"score_common_term","input":"{\"fn\":\"score\",\"args\":[[{\"id\":\"d1\",\"text\":\"meeting notes summary\"},{\"id\":\"d2\",\"text\":\"meeting action items\"}],\"meeting\"]}"}
+{"name":"score_tr","input":"{\"fn\":\"score\",\"args\":[[{\"id\":\"d1\",\"text\":\"İstanbul toplantı notları ve ses analizi\"},{\"id\":\"d2\",\"text\":\"mimari tasarım incelemesi\"}],\"toplantı ses\"]}"}
+{"name":"score_short_id","input":"{\"fn\":\"score\",\"args\":[[{\"id\":\"d1\",\"text\":\"section 13 covers api v2\"},{\"id\":\"d2\",\"text\":\"section 14 covers api v3\"}],\"section 13 v2\"]}"}
+{"name":"score_custom_params","input":"{\"fn\":\"score\",\"args\":[[{\"id\":\"d1\",\"text\":\"cache cache cache miss\"},{\"id\":\"d2\",\"text\":\"cache hit latency throughput budget\"}],\"cache\",2.0,0.5]}"}
+{"name":"score_single_doc","input":"{\"fn\":\"score\",\"args\":[[{\"id\":\"only\",\"text\":\"hello world hello\"}],\"hello\"]}"}
+{"name":"score_norm_single","input":"{\"fn\":\"scoreNormalized\",\"args\":[[{\"id\":\"only\",\"text\":\"hello world hello\"}],\"hello\"]}"}
+{"name":"score_blank_doc","input":"{\"fn\":\"score\",\"args\":[[{\"id\":\"empty\",\"text\":\"\"},{\"id\":\"full\",\"text\":\"sqlite vector search\"}],\"sqlite\"]}"}
+{"name":"score_dup_query","input":"{\"fn\":\"score\",\"args\":[[{\"id\":\"d1\",\"text\":\"audio stream pcm\"},{\"id\":\"d2\",\"text\":\"audio mixer\"}],\"audio audio\"]}"}
+{"name":"score_tie_order","input":"{\"fn\":\"score\",\"args\":[[{\"id\":\"a\",\"text\":\"alpha beta\"},{\"id\":\"b\",\"text\":\"gamma delta\"},{\"id\":\"c\",\"text\":\"alpha beta\"}],\"alpha\"]}"}
+{"name":"wrong_fn","input":"{\"fn\":\"unknownFn\",\"args\":[]}"}

@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "unit": "bm25",
+  "package": "bm25",
+  "entry": "bm25.main",
+  "source": "src/port.blood",
+  "cases": "cases/cases.jsonl",
+  "binary": "target/bm25",
+  "effects": [
+    "Pure"
+  ],
+  "original_cmd": "node --no-warnings blood/bm25/oracle.mjs",
+  "language": "typescript",
+  "original_file": "electron/context-intelligence/retrieval/bm25.ts",
+  "function": "scoreDocs",
+  "protocol": "json-function",
+  "arity": 1
+}

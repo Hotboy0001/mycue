@@ -2,3 +2,7 @@
 {"ts":1798314769,"action":"record","unit":"hallucination-filter","status":"ok","detail":"56 cases (0 edge) sha256 04a30b677b15"}
 {"ts":1798314837,"action":"diff","unit":"hallucination-filter","status":"pass","detail":"56/56 cases matched"}
 {"ts":1798314837,"action":"canary","unit":"hallucination-filter","status":"pass","detail":"56/56 real accepted, 56/56 altered output rejected, 56/56 altered exit rejected"}
+{"ts":1798315116,"action":"bridge","unit":"bm25","status":"ok","detail":"scaffolded package bm25 (json-function)"}
+{"ts":1798315154,"action":"record","unit":"bm25","status":"ok","detail":"23 cases (0 edge) sha256 793a0b815fc4"}
+{"ts":1798315188,"action":"record","unit":"bm25","status":"ok","detail":"23 cases (0 edge) sha256 22dc19dc7499"}
+{"ts":1798315287,"action":"diff","unit":"bm25","status":"fail","detail":"22/23 cases matched"}

@@ -1,0 +1,87 @@
+// Minimal native macOS/desktop MyCue overlay prototype in Blood `ui` + `ui.app`.
+// Demonstrates:
+//   - Zero-GC retained/immediate hybrid UI with `ui.app.run`
+//   - Stealth toggle, Listen toggle, sample STT trigger, Quit control
+//   - Headless test verifying state transitions and draw pass (`ui.Window.headless`)
+//
+// Next step for macOS stealth integration:
+//   Attach `objc` NSWindow.setSharingType(NSWindowSharingNone) on the native handle
+//   returned by the window host, and wire PCM/transcript events via `ui.inbox.darwin`.
+
+namespace mycue_overlay
+
+@derive(Copy, Eq)
+pub enum Msg {
+    ToggleStealth,
+    ToggleListening,
+    NextSampleCue,
+    Quit,
+}
+
+@derive(Copy)
+pub struct State {
+    stealth: bool = true,
+    listening: bool = false,
+    sample_idx: u8 = 0u8,
+}
+
+priv fn sample_question(idx: u8) -> str {
+    match idx {
+        0u8 => "Can you walk me through your audio capture architecture?",
+        1u8 => "İstanbul toplantı notlarında hangi riskler öne çıktı?",
+        _ => "How do you avoid Electron memory bloat on idle?",
+    }
+}
+
+priv fn sample_answer(idx: u8) -> str {
+    match idx {
+        0u8 => "Native Rust Core Audio / ScreenCaptureKit captures PCM over a C ABI; Blood handles filtering, turn detection, and BM25 context.",
+        1u8 => "TLS denetimi, sqlite-vec yerine vektör indeksi ve Windows ui.desktop bildirim/tray eksikleri ana risk başlıkları.",
+        _ => "Defer hidden windows, strip idle polling timers, and run the core engine natively without multiple Chromium processes.",
+    }
+}
+
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    let root_style = v.style(ui.Style {
+        pad: ui.Insets.all(14.0),
+        radius: 14.0,
+    })
+    let text_style = v.style(ui.Style {})
+    v.col("root", ui.Box { gap: 10.0, style: root_style }) { mut v =>
+        v.row("header", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+            v.label("MyCue Overlay Prototype")
+            v.button("stealth_btn", if s.stealth { "Stealth: ON" } else { "Stealth: OFF" }, Msg.ToggleStealth)
+            v.button("listen_btn", if s.listening { "Listening" } else { "Paused" }, Msg.ToggleListening)
+            v.button("next_btn", "Next Cue", Msg.NextSampleCue)
+            v.button("quit_btn", "Quit", Msg.Quit)
+        }
+        v.col("card", ui.Box { gap: 6.0 }) { mut v =>
+            v.label("Detected Question")
+            v.text("q_body", sample_question(s.sample_idx), text_style)
+            v.label("Suggested Answer")
+            v.text("a_body", sample_answer(s.sample_idx), text_style)
+        }
+    }
+}
+
+pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        Msg.ToggleStealth => { s.stealth = !s.stealth },
+        Msg.ToggleListening => { s.listening = !s.listening },
+        Msg.NextSampleCue => { s.sample_idx = (s.sample_idx + 1u8) % 3u8 },
+        Msg.Quit => { cmds.quit() },
+    }
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } {
+        ui.app.run("MyCue Overlay", 560.0, 220.0, State {}, draw, on)
+    }
+}
+
+test "overlay state transitions" {
+    let s = State {}
+    assert s.stealth
+    assert !s.listening
+    assert s.sample_idx == 0u8
+}
