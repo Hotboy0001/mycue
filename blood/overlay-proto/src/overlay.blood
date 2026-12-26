@@ -1,12 +1,14 @@
 // Native macOS/desktop MyCue stealth overlay prototype in Blood `ui` + `ui.app`.
 //
-// Phase 1 features (zero Electron, zero Chromium, zero `unsafe`):
-//   - Borderless `WindowKind.FloatingPanel` (floats above apps on every Space,
-//     non-activating so it never steals focus, no macOS traffic-light overlap).
+// Phase 3 features (zero Electron, zero Chromium, zero `unsafe` in Blood):
+//   - Borderless `WindowKind.FloatingPanel` (non-activating, floats above apps).
 //   - Live reactive `screen_share_private: s.stealth` (`NSWindowSharingNone` on
-//     macOS, `WDA_EXCLUDEFROMCAPTURE` on Windows) driven by the Stealth toggle.
-//   - Stealth toggle, Listen toggle, sample cue cycling, Quit button.
-//   - Clean dark surface styling with subtle rounded border and spacing.
+//     macOS, `WDA_EXCLUDEFROMCAPTURE` on Windows).
+//   - Real Rust `native-module` C ABI via `mycue_native`:
+//       * Live mic/output device count & default mic name
+//       * Live display-mirror warning (projectors/mirrors bypass capture flags)
+//       * Live frontmost application PID
+//       * Real microphone capture start/stop (`Listening` / `Paused`) + PCM peak meter
 
 namespace mycue_overlay
 
@@ -14,15 +16,26 @@ namespace mycue_overlay
 pub enum Msg {
     ToggleStealth,
     ToggleListening,
+    PollMic,
+    RefreshHw,
     NextSampleCue,
     Quit,
 }
 
-@derive(Copy)
 pub struct State {
     stealth: bool = true,
     listening: bool = false,
     sample_idx: u8 = 0u8,
+    abi_ver: u32 = 0u32,
+    mic_count: i32 = 0i32,
+    out_count: i32 = 0i32,
+    mic_name: str = "",
+    front_pid: i32 = -1i32,
+    mirrored: bool = false,
+    sample_rate: u32 = 0u32,
+    mic_samples: i32 = 0i32,
+    mic_peak: i32 = 0i32,
+    mic_error: bool = false,
 }
 
 priv fn sample_question(idx: u8) -> str {
@@ -41,6 +54,24 @@ priv fn sample_answer(idx: u8) -> str {
     }
 }
 
+priv fn refresh_hw(mut s: State) needs { mycue_native.MyCueNative } {
+    s.abi_ver = mycue_native.abi_version()
+    s.mic_count = mycue_native.mic_device_count()
+    s.out_count = mycue_native.output_device_count()
+    s.mic_name = mycue_native.default_mic_name()
+    s.front_pid = mycue_native.frontmost_pid()
+    s.mirrored = mycue_native.is_display_mirrored()
+}
+
+priv fn peak_bar(peak: i32) -> str {
+    if peak > 18000i32 { "████████" }
+    else if peak > 12000i32 { "██████··" }
+    else if peak > 7000i32 { "████····" }
+    else if peak > 3000i32 { "██······" }
+    else if peak > 500i32 { "█·······" }
+    else { "········" }
+}
+
 pub fn draw(s: State, mut v: ui.View<Msg>) {
     let root_style = v.style(ui.Style {
         pad: ui.Insets.all(16.0),
@@ -51,13 +82,29 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         radius: 10.0,
     })
     let text_style = v.style(ui.Style {})
+    let mic_label = if s.mic_name.len() > 0u64 { s.mic_name } else { "Default Microphone" }
+    let mirror_tag = if s.mirrored { "  ·  MIRRORED!" } else { "" }
+    let hw_line = "ABI v${s.abi_ver}  ·  ${mic_label} (${s.mic_count} in / ${s.out_count} out)  ·  PID ${s.front_pid}${mirror_tag}"
+    let audio_line = if s.mic_error {
+        "Mic failed to start (check macOS Microphone permission)"
+    } else if s.listening {
+        "Mic LIVE  ·  ${s.sample_rate} Hz  ·  [${peak_bar(s.mic_peak)}]  peak ${s.mic_peak}  (${s.mic_samples} samples)"
+    } else {
+        "Mic idle  ·  Click 'Listen' to capture live PCM from Rust native-module"
+    }
+
     v.col("root", ui.Box { gap: 10.0, style: root_style }) { mut v =>
         v.row("header", ui.Box { gap: 8.0, align: .Center }) { mut v =>
             v.label("mycue")
             v.button("stealth_btn", if s.stealth { "Stealth: ON" } else { "Stealth: OFF" }, Msg.ToggleStealth)
-            v.button("listen_btn", if s.listening { "Listening" } else { "Paused" }, Msg.ToggleListening)
+            v.button("listen_btn", if s.listening { "Stop Mic" } else { "Listen" }, Msg.ToggleListening)
+            v.button("refresh_btn", "Refresh", Msg.RefreshHw)
             v.button("next_btn", "Next Cue", Msg.NextSampleCue)
             v.button("quit_btn", "Quit", Msg.Quit)
+        }
+        v.col("hw_card", ui.Box { gap: 4.0, style: card_style }) { mut v =>
+            v.text("hw_info", hw_line, text_style)
+            v.text("audio_info", audio_line, text_style)
         }
         v.col("card", ui.Box { gap: 6.0, style: card_style }) { mut v =>
             v.label(if s.stealth { "Detected Question  ·  Hidden from screen share" } else { "Detected Question  ·  Visible in screen share" })
@@ -68,21 +115,61 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     }
 }
 
-pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { mycue_native.MyCueNative } {
     match move msg {
         Msg.ToggleStealth => { s.stealth = !s.stealth },
-        Msg.ToggleListening => { s.listening = !s.listening },
+        Msg.ToggleListening => {
+            if s.listening {
+                let _ = mycue_native.stop_mic()
+                s.listening = false
+                s.sample_rate = 0u32
+                s.mic_peak = 0i32
+                s.mic_samples = 0i32
+                s.mic_error = false
+            } else {
+                if mycue_native.start_mic() {
+                    s.listening = true
+                    s.mic_error = false
+                    s.sample_rate = mycue_native.mic_sample_rate()
+                    cmds.after(std.time.millis(120), Msg.PollMic)
+                } else {
+                    s.listening = false
+                    s.mic_error = true
+                }
+            }
+        },
+        Msg.PollMic => {
+            if s.listening {
+                let (n, peak) = mycue_native.poll_mic_peak(1024u64)
+                if n >= 0i32 {
+                    s.mic_samples = n
+                    s.mic_peak = peak
+                }
+                s.front_pid = mycue_native.frontmost_pid()
+                s.mirrored = mycue_native.is_display_mirrored()
+                cmds.after(std.time.millis(120), Msg.PollMic)
+            }
+        },
+        Msg.RefreshHw => {
+            refresh_hw(mut s)
+        },
         Msg.NextSampleCue => { s.sample_idx = (s.sample_idx + 1u8) % 3u8 },
-        Msg.Quit => { cmds.quit() },
+        Msg.Quit => {
+            if s.listening {
+                let _ = mycue_native.stop_mic()
+                s.listening = false
+            }
+            cmds.quit()
+        },
     }
 }
 
 priv fn panel_spec(stealth: bool) -> ui.app.WindowSpec {
     ui.app.WindowSpec {
         kind: ui.app.WindowKind.FloatingPanel {
-            size: ui.app.Size { w: 620.0, h: 210.0 },
+            size: ui.app.Size { w: 660.0, h: 270.0 },
             origin: .None,
-            min: .Some(ui.app.Size { w: 420.0, h: 160.0 }),
+            min: .Some(ui.app.Size { w: 460.0, h: 220.0 }),
             focus: ui.PanelFocus.NonActivating,
             ignores_mouse: false,
             close: ui.app.ClosePolicy.Close,
@@ -95,10 +182,12 @@ priv fn panel_spec(stealth: bool) -> ui.app.WindowSpec {
     }
 }
 
-pub fn run_floating(move state: State) -> u8 needs { ui.WindowHost } {
+pub fn run_floating(move state: State) -> u8 needs { ui.WindowHost, mycue_native.MyCueNative } {
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
     defer r.close()
+    defer { let _ = mycue_native.stop_mic() }
     let s = move state
+    refresh_hw(mut s)
     let opened = false
     let clean = true
     defer { if !clean { r.abort_turn() } }
@@ -151,7 +240,7 @@ pub fn run_floating(move state: State) -> u8 needs { ui.WindowHost } {
 }
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost } {
+    provide { ui.WindowHost, mycue_native.MyCueNative } {
         run_floating(State {})
     }
 }
@@ -165,4 +254,6 @@ test "overlay state transitions and stealth spec" {
     let spec_off = panel_spec(false)
     assert spec_on.screen_share_private
     assert !spec_off.screen_share_private
+    assert peak_bar(0i32) == "········"
+    assert peak_bar(20000i32) == "████████"
 }

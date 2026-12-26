@@ -1,0 +1,18 @@
+Package {
+    name: "mycue_native"
+    version: "0.1.0"
+    ffi: Ffi {
+        symbols: ["mycue_*"]
+        macos: Link {
+            libs: ["natively_audio"]
+            lib_dirs: ["vendor/lib"]
+            ld_flags: [
+                "-Wl,-rpath,@loader_path/lib",
+            ]
+        }
+        windows: Link {
+            libs: ["natively_audio"]
+            lib_dirs: ["vendor/lib"]
+        }
+    }
+}

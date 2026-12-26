@@ -1,0 +1,101 @@
+// Safe Blood wrapper over MyCue's existing Rust `native-module` C ABI.
+//
+// Zero `unsafe` in callers; all FFI symbols go through `extern service MyCueNative`
+// backed by `native-module/src/cabi.rs`.
+
+namespace mycue_native
+
+pub shareable extern service MyCueNative {
+    fn abi_version() -> u32 = "mycue_native_abi_version";
+    fn mic_device_count() -> i32 = "mycue_mic_device_count";
+    fn output_device_count() -> i32 = "mycue_output_device_count";
+    fn mic_default_name_raw(@ptr mut buf: [u8], cap: std.ffi.CSize) -> i32 = "mycue_mic_default_name";
+    fn frontmost_pid() -> i32 = "mycue_frontmost_pid";
+    fn is_display_mirrored_raw() -> i32 = "mycue_is_display_mirrored";
+    fn audio_start_mic() -> i32 = "mycue_audio_start_mic";
+    fn audio_stop_mic() -> i32 = "mycue_audio_stop_mic";
+    fn audio_mic_sample_rate() -> u32 = "mycue_audio_mic_sample_rate";
+    fn audio_read_pcm_i16_raw(@ptr mut buf: [i16], max_samples: std.ffi.CSize) -> i32 = "mycue_audio_read_pcm_i16";
+}
+
+pub fn abi_version() -> u32 needs { MyCueNative } {
+    MyCueNative.abi_version()
+}
+
+pub fn mic_device_count() -> i32 needs { MyCueNative } {
+    MyCueNative.mic_device_count()
+}
+
+pub fn output_device_count() -> i32 needs { MyCueNative } {
+    MyCueNative.output_device_count()
+}
+
+pub fn default_mic_name() -> str needs { MyCueNative } {
+    let b: buf<u8> = std.buf.filled<u8>(256u64, 0u8)
+    let cap = std.ffi.CSize.from_u64(256u64)
+    let n = MyCueNative.mic_default_name_raw(mut std.buf.slice_u8_mut(mut b, 0u64, 256u64), cap)
+    if n <= 0i32 {
+        return ""
+    }
+    let len = n.to_u64()
+    let used = if len > 256u64 { 256u64 } else { len }
+    let out = std.bytes.Bytes.new()
+    std.bytes.Bytes.push_bytes(mut out, std.buf.slice_u8(b, 0u64, used))
+    std.bytes.Bytes.into_str_lossy(move out)
+}
+
+pub fn frontmost_pid() -> i32 needs { MyCueNative } {
+    MyCueNative.frontmost_pid()
+}
+
+pub fn is_display_mirrored() -> bool needs { MyCueNative } {
+    MyCueNative.is_display_mirrored_raw() == 1i32
+}
+
+pub fn start_mic() -> bool needs { MyCueNative } {
+    MyCueNative.audio_start_mic() == 0i32
+}
+
+pub fn stop_mic() -> bool needs { MyCueNative } {
+    MyCueNative.audio_stop_mic() == 0i32
+}
+
+pub fn mic_sample_rate() -> u32 needs { MyCueNative } {
+    MyCueNative.audio_mic_sample_rate()
+}
+
+/// Reads up to `max_samples` mono i16 PCM samples and returns `(count, peak_abs)`.
+pub fn poll_mic_peak(max_samples: u64) -> (i32, i32) needs { MyCueNative } {
+    let want = if max_samples == 0u64 { 512u64 } else if max_samples > 4096u64 { 4096u64 } else { max_samples }
+    let b: buf<i16> = std.buf.filled<i16>(want, 0i16)
+    let n = MyCueNative.audio_read_pcm_i16_raw(
+        mut std.buf.slice_mut<i16>(mut b, 0u64, want),
+        std.ffi.CSize.from_u64(want),
+    )
+    if n <= 0i32 {
+        return (n, 0i32)
+    }
+    let count = n.to_u64()
+    let peak = 0i32
+    let i = 0u64
+    while i < count {
+        let s = std.buf.get<i16>(b, i).to_i32()
+        let mag = if s < 0i32 { -s } else { s }
+        if mag > peak { peak = mag }
+        i = i + 1u64
+    }
+    (n, peak)
+}
+
+test "native bridge abi and device enumeration" {
+    provide { MyCueNative } {
+        assert abi_version() == 1u32
+        assert mic_device_count() >= 0i32
+        assert output_device_count() >= 0i32
+        let pid = frontmost_pid()
+        assert pid >= -1i32
+        let _mirrored = is_display_mirrored()
+        let _name = default_mic_name()
+        assert mic_sample_rate() == 0u32
+    }
+}

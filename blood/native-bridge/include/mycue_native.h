@@ -1,0 +1,26 @@
+#ifndef MYCUE_NATIVE_H
+#define MYCUE_NATIVE_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+uint32_t mycue_native_abi_version(void);
+int32_t  mycue_mic_device_count(void);
+int32_t  mycue_output_device_count(void);
+int32_t  mycue_mic_default_name(uint8_t *buf, size_t cap);
+int32_t  mycue_frontmost_pid(void);
+int32_t  mycue_is_display_mirrored(void);
+int32_t  mycue_audio_start_mic(void);
+int32_t  mycue_audio_stop_mic(void);
+uint32_t mycue_audio_mic_sample_rate(void);
+int32_t  mycue_audio_read_pcm_i16(int16_t *buf, size_t max_samples);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* MYCUE_NATIVE_H */

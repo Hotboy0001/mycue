@@ -6,6 +6,7 @@ Workspace {
         "press-question-completion",
         "turn-coalescer",
         "transcript-preprocessor",
+        "native-bridge",
         "overlay-proto",
     ]
 }

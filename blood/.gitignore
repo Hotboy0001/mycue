@@ -1,0 +1,16 @@
+# Compiled Blood build outputs & local FFI artifacts
+target/
+.blood/
+dist/
+k2/
+k2.init.lock
+**/target/
+**/.blood/
+**/dist/
+native-bridge/vendor/lib/*.dylib
+native-bridge/vendor/lib/*.so
+native-bridge/vendor/lib/*.dll
+native-bridge/vendor/lib/*.lib
+native-bridge/vendor/lib/*.pdb
+native-bridge/vendor/lib/*.exp
+.DS_Store

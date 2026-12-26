@@ -14,6 +14,7 @@ use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
 use ringbuf::traits::Consumer;
 
 pub mod audio_config;
+pub mod cabi;
 pub mod capture_log;
 mod capture_thread;
 pub mod channel_state;
