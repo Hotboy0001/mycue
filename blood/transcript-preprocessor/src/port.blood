@@ -390,8 +390,32 @@ pub fn handle(request: std.json.Value) -> std.json.Value {
     match fn_name {
         "preprocessTranscript" => {
             let a0 = args.at_view(0) ?? return response_err("TypeError", "Cannot read properties of undefined (reading 'length')")
+            if a0.is_null() {
+                return response_err("TypeError", "Cannot read properties of null (reading 'length')")
+            }
             if !a0.is_array() {
-                return response_err("TypeError", "segments is not an array")
+                if a0.as_str() is .Some(s) {
+                    if s.is_empty() {
+                        let empty: buf<std.json.Value> = std.buf.new()
+                        return response_ok(std.json.Value.List { items: move empty })
+                    }
+                    return response_err("TypeError", "Cannot read properties of undefined (reading 'trim')")
+                }
+                return response_err("TypeError", "Cannot read properties of undefined (reading 'speaker')")
+            }
+            if a0 is std.json.Value.List { items } {
+                let n = std.buf.len(items)
+                let i: u64 = 0
+                while i < n {
+                    let it = std.buf.get(items, i)
+                    if it.is_null() {
+                        return response_err("TypeError", "Cannot read properties of null (reading 'speaker')")
+                    }
+                    if !it.is_object() {
+                        return response_err("TypeError", "Cannot read properties of undefined (reading 'trim')")
+                    }
+                    i = i + 1u64
+                }
             }
             response_ok(cleaned_to_json(preprocess_transcript(parse_segments(a0))))
         },

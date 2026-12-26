@@ -96,20 +96,42 @@ pub fn final_completes_pressed_question(
 pub fn port_finalCompletesPressedQuestion(args: std.json.Value) -> std.json.Value {
     let snap = args.at_view(0) ?? return response_err("TypeError", "Cannot read properties of undefined (reading 'readAt')")
     let fin = args.at_view(1) ?? return response_err("TypeError", "Cannot read properties of undefined (reading 'timestamp')")
-    if !snap.is_object() {
+    if snap.is_null() {
         return response_err("TypeError", "Cannot read properties of null (reading 'readAt')")
     }
-    if !fin.is_object() {
+    if fin.is_null() {
         return response_err("TypeError", "Cannot read properties of null (reading 'timestamp')")
     }
-    let read_at = match snap.get_view("readAt") { .Some(v) => v.as_f64() ?? 0.0, .None => 0.0 }
-    let interim_at: Option<f64> = match snap.get_view("interimAt") {
-        .Some(v) => v.as_f64(),
-        .None => .None,
+    let has_read_at: Option<f64> = if snap.is_object() {
+        match snap.get_view("readAt") { .Some(v) => v.as_f64(), .None => .None }
+    } else {
+        .None
     }
-    let heard_interim = match snap.get_view("heardInterim") { .Some(v) => v.as_str() ?? "", .None => "" }
-    let final_text = match fin.get_view("text") { .Some(v) => v.as_str() ?? "", .None => "" }
-    let final_ts = match fin.get_view("timestamp") { .Some(v) => v.as_f64() ?? 0.0, .None => 0.0 }
+    let has_final_ts: Option<f64> = if fin.is_object() {
+        match fin.get_view("timestamp") { .Some(v) => v.as_f64(), .None => .None }
+    } else {
+        .None
+    }
+    let read_at = match has_read_at { .Some(x) => x, .None => return response_ok(std.json.Value.Bool { value: false }) }
+    let final_ts = match has_final_ts { .Some(x) => x, .None => return response_ok(std.json.Value.Bool { value: false }) }
+    let interim_at: Option<f64> = if snap.is_object() {
+        match snap.get_view("interimAt") {
+            .Some(v) => v.as_f64(),
+            .None => .None,
+        }
+    } else {
+        .None
+    }
+    let heard_interim = if snap.is_object() {
+        match snap.get_view("heardInterim") { .Some(v) => v.as_str() ?? "", .None => "" }
+    } else {
+        ""
+    }
+    let final_text = if fin.is_object() {
+        match fin.get_view("text") { .Some(v) => v.as_str() ?? "", .None => "" }
+    } else {
+        ""
+    }
     response_ok(std.json.Value.Bool { value: final_completes_pressed_question(read_at, interim_at, heard_interim, final_text, final_ts) })
 }
 

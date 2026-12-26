@@ -16,7 +16,14 @@ pub shareable extern service MyCueNative {
     fn audio_stop_mic() -> i32 = "mycue_audio_stop_mic";
     fn audio_mic_sample_rate() -> u32 = "mycue_audio_mic_sample_rate";
     fn audio_read_pcm_i16_raw(@ptr mut buf: [i16], max_samples: std.ffi.CSize) -> i32 = "mycue_audio_read_pcm_i16";
+    fn audio_start_system() -> i32 = "mycue_audio_start_system";
+    fn audio_stop_system() -> i32 = "mycue_audio_stop_system";
+    fn audio_system_sample_rate() -> u32 = "mycue_audio_system_sample_rate";
+    fn audio_read_system_pcm_i16_raw(@ptr mut buf: [i16], max_samples: std.ffi.CSize) -> i32 = "mycue_audio_read_system_pcm_i16";
     fn cursor_pos_raw(@ptr mut out_x: [f64], @ptr mut out_y: [f64]) -> i32 = "mycue_cursor_pos";
+    fn hotkey_start() -> i32 = "mycue_hotkey_start";
+    fn hotkey_stop() -> i32 = "mycue_hotkey_stop";
+    fn hotkey_poll() -> i32 = "mycue_hotkey_poll";
 }
 
 pub fn abi_version() -> u32 needs { MyCueNative } {
@@ -104,9 +111,56 @@ pub fn cursor_pos() -> Option<(f64, f64)> needs { MyCueNative } {
     }
 }
 
+pub fn start_system_audio() -> bool needs { MyCueNative } {
+    MyCueNative.audio_start_system() == 0i32
+}
+
+pub fn stop_system_audio() -> bool needs { MyCueNative } {
+    MyCueNative.audio_stop_system() == 0i32
+}
+
+pub fn system_sample_rate() -> u32 needs { MyCueNative } {
+    MyCueNative.audio_system_sample_rate()
+}
+
+pub fn poll_system_peak(max_samples: u64) -> (i32, i32) needs { MyCueNative } {
+    let want = if max_samples == 0u64 { 512u64 } else if max_samples > 4096u64 { 4096u64 } else { max_samples }
+    let b: buf<i16> = std.buf.filled<i16>(want, 0i16)
+    let n = MyCueNative.audio_read_system_pcm_i16_raw(
+        mut std.buf.slice_mut<i16>(mut b, 0u64, want),
+        std.ffi.CSize.from_u64(want),
+    )
+    if n <= 0i32 {
+        return (n, 0i32)
+    }
+    let count = n.to_u64()
+    let peak = 0i32
+    let i = 0u64
+    while i < count {
+        let s = std.buf.get<i16>(b, i).to_i32()
+        let mag = if s < 0i32 { -s } else { s }
+        if mag > peak { peak = mag }
+        i = i + 1u64
+    }
+    (n, peak)
+}
+
+pub fn start_hotkeys() -> bool needs { MyCueNative } {
+    MyCueNative.hotkey_start() == 0i32
+}
+
+pub fn stop_hotkeys() -> bool needs { MyCueNative } {
+    MyCueNative.hotkey_stop() == 0i32
+}
+
+/// Returns `0` (none), `1` (`Cmd+Shift+H` toggle visibility), or `2` (`Cmd+Shift+L` toggle listening).
+pub fn poll_hotkey() -> i32 needs { MyCueNative } {
+    MyCueNative.hotkey_poll()
+}
+
 test "native bridge abi and device enumeration" {
     provide { MyCueNative } {
-        assert abi_version() == 1u32
+        assert abi_version() == 2u32
         assert mic_device_count() >= 0i32
         assert output_device_count() >= 0i32
         let pid = frontmost_pid()
@@ -114,6 +168,8 @@ test "native bridge abi and device enumeration" {
         let _mirrored = is_display_mirrored()
         let _name = default_mic_name()
         assert mic_sample_rate() == 0u32
+        assert system_sample_rate() == 0u32
+        assert poll_hotkey() == 0i32
         assert cursor_pos() is .Some(_)
     }
 }

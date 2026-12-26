@@ -16,7 +16,9 @@ namespace mycue_overlay
 pub enum Msg {
     ToggleStealth,
     ToggleListening,
-    PollMic,
+    ToggleMirrorGuard,
+    ToggleVisible,
+    PollTick,
     RefreshHw,
     NextSampleCue,
     DragStart,
@@ -27,7 +29,11 @@ pub enum Msg {
 
 pub struct State {
     stealth: bool = true,
+    visible: bool = true,
+    mirror_guard: bool = false,
+    user_revealed_in_mirror: bool = false,
     listening: bool = false,
+    sys_active: bool = false,
     sample_idx: u8 = 0u8,
     abi_ver: u32 = 0u32,
     mic_count: i32 = 0i32,
@@ -38,6 +44,7 @@ pub struct State {
     sample_rate: u32 = 0u32,
     mic_samples: i32 = 0i32,
     mic_peak: i32 = 0i32,
+    sys_peak: i32 = 0i32,
     mic_error: bool = false,
     motion_pref: ui.MotionPref = ui.MotionPref.Full,
     dragging: bool = false,
@@ -45,6 +52,20 @@ pub struct State {
     drag_cur_y0: f64 = 0.0,
     drag_win_x0: f32 = 0.0,
     drag_win_y0: f32 = 0.0,
+}
+
+priv fn effective_visible(s: State) -> bool {
+    if !s.visible {
+        return false
+    }
+    if s.stealth && s.mirror_guard && s.mirrored && !s.user_revealed_in_mirror {
+        return false
+    }
+    true
+}
+
+priv fn window_title(stealth: bool) -> str {
+    if stealth { "" } else { "MyCue Overlay" }
 }
 
 priv fn sample_question(idx: u8) -> str {
@@ -203,10 +224,12 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let cue_num = (s.sample_idx.to_u32() + 1u32)
     let hw_text = "${mic_short}  ·  ${s.mic_count} in / ${s.out_count} out  ·  PID ${s.front_pid}"
     let rate_text = if s.listening {
-        if s.sample_rate > 0u32 { "${s.sample_rate / 1000u32} kHz" } else { "LIVE" }
+        let khz = if s.sample_rate > 0u32 { "${s.sample_rate / 1000u32}k" } else { "LIVE" }
+        if s.sys_active { "${khz} · Mic+Sys" } else { "${khz} · Mic" }
     } else {
         "Idle"
     }
+    let meter_peak = if s.sys_peak > s.mic_peak { s.sys_peak } else { s.mic_peak }
 
     let cue_anim_st = v.style(cue_transition_style(ui.Style.plain(), s.motion_pref))
 
@@ -237,7 +260,14 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 v.text("brand_name", "mycue", brand_st)
                 stealth_pill(mut v, s.stealth, s.motion_pref, Msg.ToggleStealth)
                 if s.mirrored {
-                    chip_badge(mut v, "mirror_badge", "MIRRORED", c_coral_soft(), c_coral(), c_coral_border(), .Some(c_coral()))
+                    let mg_lbl = if s.mirror_guard { "MIRROR GUARD" } else { "MIRRORED" }
+                    let mg_bg = if s.mirror_guard { c_amber_soft() } else { c_coral_soft() }
+                    let mg_fg = if s.mirror_guard { c_amber() } else { c_coral() }
+                    let mg_br = if s.mirror_guard { c_amber_border() } else { c_coral_border() }
+                    v.row("mirror_toggle", ui.Box { w: .Hug, h: .Hug, align: .Center }) { mut v =>
+                        chip_badge(mut v, "mirror_badge", mg_lbl, mg_bg, mg_fg, mg_br, .Some(mg_fg))
+                        v.on_click(Msg.ToggleMirrorGuard)
+                    }
                 }
             }
             v.row("actions", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
@@ -304,46 +334,93 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 }
             }
             v.row("meter_right", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                level_meter(mut v, "meter", s.listening, s.mic_peak, s.motion_pref)
+                level_meter(mut v, "meter", s.listening, meter_peak, s.motion_pref)
                 v.text("rate_lbl", rate_text, if s.listening { footer_live_st } else { footer_st })
             }
         }
     }
 }
 
+priv fn toggle_visible(mut s: State) {
+    if !effective_visible(s) {
+        s.visible = true
+        if s.mirrored && s.mirror_guard {
+            s.user_revealed_in_mirror = true
+        }
+    } else {
+        s.visible = false
+    }
+}
+
+priv fn toggle_listening(mut s: State) needs { mycue_native.MyCueNative } {
+    if s.listening {
+        let _ = mycue_native.stop_mic()
+        let _ = mycue_native.stop_system_audio()
+        s.listening = false
+        s.sys_active = false
+        s.sample_rate = 0u32
+        s.mic_peak = 0i32
+        s.sys_peak = 0i32
+        s.mic_samples = 0i32
+        s.mic_error = false
+    } else {
+        let mic_ok = mycue_native.start_mic()
+        let sys_ok = mycue_native.start_system_audio()
+        if mic_ok || sys_ok {
+            s.listening = true
+            s.sys_active = sys_ok
+            s.mic_error = !mic_ok
+            let mr = mycue_native.mic_sample_rate()
+            s.sample_rate = if mr > 0u32 { mr } else { mycue_native.system_sample_rate() }
+        } else {
+            s.listening = false
+            s.sys_active = false
+            s.mic_error = true
+        }
+    }
+}
+
 pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { mycue_native.MyCueNative } {
     match move msg {
-        Msg.ToggleStealth => { s.stealth = !s.stealth },
-        Msg.ToggleListening => {
-            if s.listening {
-                let _ = mycue_native.stop_mic()
-                s.listening = false
-                s.sample_rate = 0u32
-                s.mic_peak = 0i32
-                s.mic_samples = 0i32
-                s.mic_error = false
-            } else {
-                if mycue_native.start_mic() {
-                    s.listening = true
-                    s.mic_error = false
-                    s.sample_rate = mycue_native.mic_sample_rate()
-                    cmds.after(std.time.millis(100), Msg.PollMic)
-                } else {
-                    s.listening = false
-                    s.mic_error = true
-                }
+        Msg.ToggleStealth => {
+            s.stealth = !s.stealth
+            if !s.stealth {
+                s.user_revealed_in_mirror = false
             }
         },
-        Msg.PollMic => {
+        Msg.ToggleMirrorGuard => {
+            s.mirror_guard = !s.mirror_guard
+            s.user_revealed_in_mirror = false
+        },
+        Msg.ToggleVisible => {
+            toggle_visible(mut s)
+        },
+        Msg.ToggleListening => {
+            toggle_listening(mut s)
+        },
+        Msg.PollTick => {
+            let hk = mycue_native.poll_hotkey()
+            if hk == 1i32 {
+                toggle_visible(mut s)
+            } else if hk == 2i32 {
+                toggle_listening(mut s)
+            }
             if s.listening {
                 let (n, peak) = mycue_native.poll_mic_peak(1024u64)
                 if n >= 0i32 {
                     s.mic_samples = n
                     s.mic_peak = peak
                 }
-                s.front_pid = mycue_native.frontmost_pid()
-                s.mirrored = mycue_native.is_display_mirrored()
-                cmds.after(std.time.millis(100), Msg.PollMic)
+                if s.sys_active {
+                    let (_, speak) = mycue_native.poll_system_peak(1024u64)
+                    s.sys_peak = speak
+                }
+            }
+            let was_mirrored = s.mirrored
+            s.front_pid = mycue_native.frontmost_pid()
+            s.mirrored = mycue_native.is_display_mirrored()
+            if was_mirrored && !s.mirrored {
+                s.user_revealed_in_mirror = false
             }
         },
         Msg.RefreshHw => {
@@ -356,14 +433,16 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { mycue_nat
         Msg.Quit => {
             if s.listening {
                 let _ = mycue_native.stop_mic()
+                let _ = mycue_native.stop_system_audio()
                 s.listening = false
+                s.sys_active = false
             }
             cmds.quit()
         },
     }
 }
 
-priv fn panel_spec(stealth: bool, motion_pref: ui.MotionPref, origin: Option<ui.app.Point>) -> ui.app.WindowSpec {
+priv fn panel_spec(stealth: bool, visible: bool, motion_pref: ui.MotionPref, origin: Option<ui.app.Point>) -> ui.app.WindowSpec {
     ui.app.WindowSpec {
         kind: ui.app.WindowKind.OverlayHud {
             size: ui.app.Size { w: 620.0, h: 214.0 },
@@ -371,7 +450,7 @@ priv fn panel_spec(stealth: bool, motion_pref: ui.MotionPref, origin: Option<ui.
             ignores_mouse: false,
             level: ui.WindowLevel.Status,
             close: ui.app.ClosePolicy.Close,
-            visible: true,
+            visible,
         },
         theme: ui.tokens.Theme.Dark,
         motion: motion_pref,
@@ -380,26 +459,57 @@ priv fn panel_spec(stealth: bool, motion_pref: ui.MotionPref, origin: Option<ui.
     }
 }
 
+priv fn sync_dock_icon(mut r: ui.app.Runner<ui.app.Main, Msg>, visible: bool) needs { ui.WindowHost } {
+    if r.find_slot(ui.app.MAIN) is .Some(slot_ix) {
+        let leased = r.take_slot(slot_ix)
+        if move leased is .Some(lw) {
+            let _ = lw.sh.set_dock_icon_visible(visible)
+            r.restore_slot(slot_ix, move lw)
+        }
+    }
+}
+
 pub fn run_floating(move state: State) -> u8 needs { ui.WindowHost, mycue_native.MyCueNative } {
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
     defer r.close()
-    defer { let _ = mycue_native.stop_mic() }
+    defer {
+        let _ = mycue_native.stop_mic()
+        let _ = mycue_native.stop_system_audio()
+        let _ = mycue_native.stop_hotkeys()
+    }
     let s = move state
     refresh_hw(mut s)
     let opened = false
+    let last_dock_visible = true
     let clean = true
     defer { if !clean { r.abort_turn() } }
 
     while !r.should_exit() {
         clean = false
         r.sh.clear()
+        // Declarative shell timer fires even while the overlay is hidden or unfocused.
+        r.sh.every("poll_tick", std.time.millis(80), Msg.PollTick)
         // Never re-pass origin to reconcile_windows: dragging moves the window
         // directly via global cursor delta + set_panel_origin with zero feedback loop.
-        r.sh.window_with(ui.app.MAIN, "MyCue Overlay", panel_spec(s.stealth, s.motion_pref, .None))
+        r.sh.window_with(
+            ui.app.MAIN,
+            window_title(s.stealth),
+            panel_spec(s.stealth, effective_visible(s), s.motion_pref, .None),
+        )
         r.reconcile_windows()
         if !opened {
             if !r.is_open(ui.app.MAIN) { clean = true; return 2u8 }
             opened = true
+            let _ = mycue_native.start_hotkeys()
+            let want_dock = !s.stealth
+            sync_dock_icon(mut r, want_dock)
+            last_dock_visible = want_dock
+        } else {
+            let want_dock = !s.stealth
+            if want_dock != last_dock_visible {
+                sync_dock_icon(mut r, want_dock)
+                last_dock_visible = want_dock
+            }
         }
         let pump = r.begin_pre_shell()
         loop {
@@ -539,7 +649,7 @@ pub fn main() -> u8 {
         } else {
             ui.MotionPref.Full
         }
-        let s = State { stealth, motion_pref }
+        let s = State { stealth, motion_pref, mirror_guard: has_flag("--mirror-guard") }
         if has_flag("--live") {
             refresh_hw(mut s)
             s.listening = true
@@ -571,11 +681,17 @@ test "overlay state transitions, stealth spec, and label truncation" {
     assert s.stealth
     assert !s.listening
     assert s.sample_idx == 0u8
-    let spec_on = panel_spec(true, ui.MotionPref.Full, .None)
-    let spec_off = panel_spec(false, ui.MotionPref.Reduced, .Some(ui.app.Point { x: 100.0, y: 120.0 }))
+    let spec_on = panel_spec(true, true, ui.MotionPref.Full, .None)
+    let spec_off = panel_spec(false, true, ui.MotionPref.Reduced, .Some(ui.app.Point { x: 100.0, y: 120.0 }))
     assert spec_on.screen_share_private
     assert !spec_off.screen_share_private
     assert spec_off.motion == ui.MotionPref.Reduced
+    assert window_title(true) == ""
+    assert window_title(false) == "MyCue Overlay"
+    let mg = State { stealth: true, visible: true, mirror_guard: true, mirrored: true }
+    assert !effective_visible(mg)
+    let mg_rev = State { stealth: true, visible: true, mirror_guard: true, mirrored: true, user_revealed_in_mirror: true }
+    assert effective_visible(mg_rev)
     assert short_label("MacBook Pro Microphone", 11u64) == "MacBook Pro…"
     assert short_label("İstanbul", 20u64) == "İstanbul"
 }

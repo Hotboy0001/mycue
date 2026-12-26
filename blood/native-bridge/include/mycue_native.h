@@ -18,7 +18,14 @@ int32_t  mycue_audio_start_mic(void);
 int32_t  mycue_audio_stop_mic(void);
 uint32_t mycue_audio_mic_sample_rate(void);
 int32_t  mycue_audio_read_pcm_i16(int16_t *buf, size_t max_samples);
+int32_t  mycue_audio_start_system(void);
+int32_t  mycue_audio_stop_system(void);
+uint32_t mycue_audio_system_sample_rate(void);
+int32_t  mycue_audio_read_system_pcm_i16(int16_t *buf, size_t max_samples);
 int32_t  mycue_cursor_pos(double *out_x, double *out_y);
+int32_t  mycue_hotkey_start(void);
+int32_t  mycue_hotkey_stop(void);
+int32_t  mycue_hotkey_poll(void);
 
 #ifdef __cplusplus
 }
