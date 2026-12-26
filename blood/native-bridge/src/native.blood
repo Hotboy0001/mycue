@@ -25,9 +25,15 @@ pub shareable extern service MyCueNative {
     fn hotkey_stop() -> i32 = "mycue_hotkey_stop";
     fn hotkey_poll() -> i32 = "mycue_hotkey_poll";
     fn llm_start_raw(@ptr program: [u8], @ptr arg1: [u8], @ptr arg2: [u8], @ptr arg3: [u8]) -> u64 = "mycue_llm_start";
+    fn llm_start_argv_raw(@ptr program: [u8], @ptr packed_args: [u8], packed_len: std.ffi.CSize) -> u64 = "mycue_llm_start_argv";
     fn llm_poll_raw(gen: u64, @ptr mut out_buf: [u8], cap: std.ffi.CSize) -> i32 = "mycue_llm_poll";
     fn llm_cancel(gen: u64) -> i32 = "mycue_llm_cancel";
     fn audio_save_recent_wav_raw(@ptr path: [u8]) -> i32 = "mycue_audio_save_recent_wav";
+    fn audio_save_turn_wav_raw(@ptr path: [u8], clear: i32) -> i32 = "mycue_audio_save_turn_wav";
+    fn stt_start_raw() -> i32 = "mycue_stt_start";
+    fn stt_stop_raw() -> i32 = "mycue_stt_stop";
+    fn stt_set_mic_fallback_raw(enabled: i32) -> i32 = "mycue_stt_set_mic_fallback";
+    fn stt_poll_raw(@ptr mut out_kind: [i32], @ptr mut out_buf: [u8], cap: std.ffi.CSize) -> i32 = "mycue_stt_poll";
 }
 
 pub fn abi_version() -> u32 needs { MyCueNative } {
@@ -184,6 +190,30 @@ pub fn llm_start(program: str, arg1: str, arg2: str, arg3: str) -> u64 needs { M
     )
 }
 
+/// Starts a non-blocking local CLI or helper run with arbitrary argv (NUL-delimited, never a shell).
+/// Returns generation id (> 0) on success, 0 on error.
+pub fn llm_start_argv(program: str, args: [str]) -> u64 needs { MyCueNative } {
+    let p0 = to_c_bytes(program)
+    let packed: buf<u8> = std.buf.new<u8>()
+    let i = 0u64
+    while i < args.len {
+        if !args[i].is_empty() {
+            std.buf.push_str(mut packed, args[i])
+            std.buf.push(mut packed, 0u8)
+        }
+        i = i + 1u64
+    }
+    let n = std.buf.len(packed)
+    if n == 0u64 {
+        std.buf.push(mut packed, 0u8)
+    }
+    MyCueNative.llm_start_argv_raw(
+        std.buf.view_of(p0),
+        std.buf.view_of(packed),
+        std.ffi.CSize.from_u64(n),
+    )
+}
+
 /// Polls streamed bytes from an active LLM run.
 /// Returns `(status, text)` where status is: `>0` chunk bytes, `0` running, `-1` EOF ok, `-2` error/cancelled.
 pub fn llm_poll(gen: u64) -> (i32, str) needs { MyCueNative } {
@@ -206,9 +236,48 @@ pub fn save_recent_wav(path: str) -> i32 needs { MyCueNative } {
     MyCueNative.audio_save_recent_wav_raw(std.buf.view_of(p))
 }
 
+/// Saves the recent `Sys`/`Mic` 16 kHz mono WAV; when `clear` is true, drains both turn
+/// buffers afterwards so automatic VAD turns never re-transcribe the previous turn.
+pub fn save_turn_wav(path: str, clear: bool) -> i32 needs { MyCueNative } {
+    let p = to_c_bytes(path)
+    MyCueNative.audio_save_turn_wav_raw(std.buf.view_of(p), if clear { 1i32 } else { 0i32 })
+}
+
+pub fn stt_start() -> i32 needs { MyCueNative } {
+    MyCueNative.stt_start_raw()
+}
+
+pub fn stt_stop() -> bool needs { MyCueNative } {
+    MyCueNative.stt_stop_raw() == 0i32
+}
+
+pub fn stt_set_mic_fallback(enabled: bool) -> bool needs { MyCueNative } {
+    MyCueNative.stt_set_mic_fallback_raw(if enabled { 1i32 } else { 0i32 }) == 0i32
+}
+
+/// Polls the next live Deepgram WebSocket event `(kind, text)`:
+///   `0` = none, `1` = interim, `2` = final, `3` = speech_final / UtteranceEnd,
+///   `4` = connected, `-2` = error.
+pub fn stt_poll() -> (i32, str) needs { MyCueNative } {
+    let kbuf: buf<i32> = std.buf.filled<i32>(1u64, 0i32)
+    let tbuf: buf<u8> = std.buf.filled<u8>(2048u64, 0u8)
+    let n = MyCueNative.stt_poll_raw(
+        mut std.buf.slice_mut<i32>(mut kbuf, 0u64, 1u64),
+        mut std.buf.slice_u8_mut(mut tbuf, 0u64, 2048u64),
+        std.ffi.CSize.from_u64(2048u64),
+    )
+    let kind = std.buf.get<i32>(kbuf, 0u64)
+    if n <= 0i32 {
+        return (kind, "")
+    }
+    let out = std.bytes.Bytes.new()
+    std.bytes.Bytes.push_bytes(mut out, std.buf.slice_u8(tbuf, 0u64, n.to_u64()))
+    (kind, std.bytes.Bytes.into_str_lossy(move out))
+}
+
 test "native bridge abi and device enumeration" {
     provide { MyCueNative } {
-        assert abi_version() == 4u32
+        assert abi_version() == 8u32
         assert mic_device_count() >= 0i32
         assert output_device_count() >= 0i32
         let pid = frontmost_pid()

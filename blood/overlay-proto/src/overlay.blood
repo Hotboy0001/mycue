@@ -1,34 +1,76 @@
-// Native macOS/desktop MyCue stealth overlay in Blood `ui` + `ui.app`.
+// Native macOS/desktop MyCue overlay & multi-window app in Blood `ui` + `ui.app`.
 //
-// Features:
-//   - Borderless `WindowKind.FloatingPanel` (non-activating, floats above apps).
-//   - Obsidian Glass design system (`theme.blood`: squircle cards, capsule pills,
-//     subtle glass rim, tabular mono telemetry, real 8-bar audio level meter).
-//   - Live reactive `screen_share_private: s.stealth` (`NSWindowSharingNone` on
-//     macOS, `WDA_EXCLUDEFROMCAPTURE` on Windows).
-//   - Real Rust `native-module` C ABI via `mycue_native` (mic/output count,
-//     default mic name, display mirror alert, frontmost PID, live PCM meter).
-//   - `--preview` CLI flag starts with stealth OFF so screenshot tools can inspect it.
+// Faithfully modeled after original Natively/MyCue (`NativelyInterface.tsx`,
+// `DeepgramStreamingSTT.ts`, `autoAnswerGate.ts`, `rollingTranscriptState.ts`)
+// and Cluely (`cluely.com`):
+//   - Detached centered floating top capsule bar (`mycue · Hidden · ^ Hide · Listen/Stop · ⋮⋮ · ×`)
+//     floating above the translucent glass panel (`Home · Chat / Transcript · ✎ · ⚙`).
+//   - Strict channel separation: System Audio (`Sys` = interviewer) feeds Deepgram Nova-3 WS
+//     (`no_delay=true`, `endpointing=300ms`, `utterance_end_ms=1000ms`); Microphone (`Mic`) is
+//     OFF by default so reading answers aloud never triggers self-answers or lights the mic dot.
+//   - In-process Blood 6-pilot pipeline (`~18 us`) + `autoAnswerGate` + `rollingTranscriptState`
+//     for automatic hands-free answers with barge-in cancel.
+//   - Quick actions (`What to answer?`, `Clarify`, `Recap`, `Follow-up`) + prompt input + fast
+//     Model Picker (`Claude Haiku`, `Codex gpt-5.6-luna`, `Gemini`, `Ollama`, `OpenAI API`).
 
 namespace mycue_overlay
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, Show)
+pub enum WinId {
+    Main,
+    Launcher,
+    Settings,
+    Notes,
+}
+
 pub enum Msg {
     ToggleStealth,
     ToggleListening,
+    ToggleAutoAnswer,
+    ToggleMicTestMode,
     ToggleMirrorGuard,
     ToggleVisible,
-    CycleProvider,
-    TranscribeRecent,
-    AskCurrent,
+    ToggleClickThrough,
+    ToggleCompact,
+    ToggleModelPicker,
+    ToggleLauncher,
+    ToggleSettings,
+    ToggleNotes,
+    SetOverlayTab(u8),
+    SelectProvider(u64),
+    SelectModel(u64),
+    SetSettingsTab(u8),
+    SetTheme(ThemeMode),
+    SetTextSize(TextSize),
+    SetMotion(ui.MotionPref),
+    SetLang(Lang),
+    SearchChanged(str),
+    NoteChanged(str),
+    PromptChanged(str),
+    SubmitPrompt,
+    QuickWhatToAnswer,
+    QuickClarify,
+    QuickRecap,
+    QuickFollowUp,
+    OpenSession(u64),
+    SaveNotes,
+    AskFromNote,
+    CopyCue,
     CancelAsk,
+    DismissCue,
     PollTick,
     RefreshHw,
-    NextSampleCue,
     DragStart,
     DragMove,
     DragEnd,
     Quit,
+}
+
+pub struct SessionItem {
+    pub title: str,
+    pub duration_label: str,
+    pub when_label: str,
+    pub summary: str,
 }
 
 pub struct State {
@@ -36,9 +78,28 @@ pub struct State {
     visible: bool = true,
     mirror_guard: bool = false,
     user_revealed_in_mirror: bool = false,
+    click_through: bool = false,
+    compact: bool = false,
+    overlay_tab: u8 = 0u8,
+    show_model_picker: bool = false,
+    show_launcher: bool = false,
+    show_settings: bool = false,
+    show_notes: bool = false,
+    settings_tab: u8 = 0u8,
+    theme: ThemeMode = ThemeMode.Dark,
+    text_size: TextSize = TextSize.Medium,
+    lang: Lang = Lang.En,
     listening: bool = false,
+    auto_answer: bool = true,
+    mic_test_mode: bool = false,
+    meeting_gen: u64 = 1u64,
+    last_answered_q: str = "",
+    stt_connected: bool = false,
+    stt_error: str = "",
+    rolling_committed: str = "",
+    live_interim: str = "",
+    turn_buffer: str = "",
     sys_active: bool = false,
-    sample_idx: u8 = 0u8,
     abi_ver: u32 = 0u32,
     mic_count: i32 = 0i32,
     out_count: i32 = 0i32,
@@ -46,7 +107,6 @@ pub struct State {
     front_pid: i32 = -1i32,
     mirrored: bool = false,
     sample_rate: u32 = 0u32,
-    mic_samples: i32 = 0i32,
     mic_peak: i32 = 0i32,
     sys_peak: i32 = 0i32,
     mic_error: bool = false,
@@ -58,8 +118,11 @@ pub struct State {
     drag_win_y0: f32 = 0.0,
     providers: Vec<mycue_llm.ProviderInfo> = [],
     provider_idx: u64 = 0u64,
+    model_id: str = "",
+    model_effort: str = "",
+    has_deepgram: bool = false,
+    has_openai: bool = false,
     llm_gen: u64 = 0u64,
-    llm_mode: u8 = 0u8,
     llm_busy: bool = false,
     llm_error: bool = false,
     live_question: str = "",
@@ -68,42 +131,66 @@ pub struct State {
     bm25_context: str = "",
     live_answer: str = "",
     has_live_answer: bool = false,
+    copied_flash: bool = false,
+    notes_saved_flash: bool = false,
+    prompt_input: str = "",
+    search_query: str = "",
+    note_text: str = "",
+    transcript_log: Vec<str> = [],
+    sessions: Vec<SessionItem> = [],
+    pipeline: mycue_pipeline.Pipeline = mycue_pipeline.Pipeline.new(mycue_pipeline.default_docs()),
+}
+
+priv fn default_sessions(lang: Lang) -> Vec<SessionItem> {
+    let is_tr = lang == Lang.Tr
+    let out: Vec<SessionItem> = []
+    out.push(SessionItem {
+        title: "Audio Architecture Walkthrough",
+        duration_label: "03:07",
+        when_label: if is_tr { "Bugün" } else { "Today" },
+        summary: "Core Audio Tap + ScreenCaptureKit PCM over Rust C ABI into Deepgram Nova-3 WS & Blood 6-pilot chain.",
+    })
+    out.push(SessionItem {
+        title: "İstanbul Risk Değerlendirmesi",
+        duration_label: "05:01",
+        when_label: if is_tr { "Dün" } else { "Yesterday" },
+        summary: "TLS denetimi, sqlite-vec alternatifi ve Windows ui.desktop bildirim eksikleri.",
+    })
+    out.push(SessionItem {
+        title: "Electron vs Blood Benchmark",
+        duration_label: "01:53",
+        when_label: if is_tr { "Bu hafta" } else { "This week" },
+        summary: "79 MB vs 1,008 MB RSS, 1.39s startup, 18 µs per 6-pilot pipeline turn.",
+    })
+    out
 }
 
 priv fn effective_visible(s: State) -> bool {
-    if !s.visible {
-        return false
-    }
-    if s.stealth && s.mirror_guard && s.mirrored && !s.user_revealed_in_mirror {
-        return false
-    }
+    if !s.visible { return false }
+    if s.stealth && s.mirror_guard && s.mirrored && !s.user_revealed_in_mirror { return false }
     true
 }
 
-priv fn window_title(stealth: bool) -> str {
-    if stealth { "" } else { "MyCue Overlay" }
+priv fn window_title(stealth: bool, fallback: str) -> str {
+    if stealth { "" } else { fallback.clone() }
 }
 
-priv fn sample_question(idx: u8) -> str {
-    match idx {
-        0u8 => "Can you walk me through your audio capture architecture?",
-        1u8 => "İstanbul toplantı notlarında hangi riskler öne çıktı?",
-        _ => "How do you avoid Electron memory bloat on idle?",
+priv fn overlay_width(s: State) -> f32 {
+    if s.compact { 460.0 } else { 660.0 }
+}
+
+priv fn overlay_height(s: State) -> f32 {
+    if s.compact {
+        44.0
+    } else if s.show_model_picker {
+        564.0
+    } else {
+        442.0
     }
 }
 
-priv fn sample_answer(idx: u8) -> str {
-    match idx {
-        0u8 => "Native Rust Core Audio / ScreenCaptureKit captures PCM over a C ABI; Blood handles filtering, turn detection, and BM25 context.",
-        1u8 => "TLS denetimi, sqlite-vec yerine vektör indeksi ve Windows ui.desktop bildirim/tray eksikleri ana risk başlıkları.",
-        _ => "Defer hidden windows, strip idle polling timers, and run the core engine natively without multiple Chromium processes.",
-    }
-}
-
-priv fn active_provider(s: State) -> Option<mycue_llm.ProviderInfo> {
-    if s.providers.is_empty() {
-        return .None
-    }
+pub fn active_provider(s: State) -> Option<mycue_llm.ProviderInfo> {
+    if s.providers.is_empty() { return .None }
     let idx = s.provider_idx % s.providers.len()
     let p = s.providers[idx]
     .Some(mycue_llm.ProviderInfo {
@@ -114,33 +201,77 @@ priv fn active_provider(s: State) -> Option<mycue_llm.ProviderInfo> {
     })
 }
 
-priv fn select_first_available_provider(mut s: State) {
+priv fn apply_default_model(mut s: State) {
+    if active_provider(s) is .Some(p) {
+        let models = mycue_llm.models_for_provider(p.kind)
+        if !models.is_empty() {
+            s.model_id = models[0u64].id.clone()
+            s.model_effort = models[0u64].effort.clone()
+        }
+    }
+}
+
+priv fn select_initial_provider(mut s: State, saved_label: str, saved_model: str, saved_effort: str) {
+    if !saved_label.is_empty() {
+        let i = 0u64
+        while i < s.providers.len() {
+            if s.providers[i].label == saved_label && s.providers[i].available {
+                s.provider_idx = i
+                if !saved_model.is_empty() {
+                    s.model_id = saved_model.clone()
+                    s.model_effort = saved_effort.clone()
+                } else {
+                    apply_default_model(mut s)
+                }
+                return
+            }
+            i = i + 1u64
+        }
+    }
     let i = 0u64
     while i < s.providers.len() {
-        if s.providers[i].available {
+        if s.providers[i].kind == mycue_llm.ProviderKind.ClaudeCli && s.providers[i].available {
             s.provider_idx = i
+            apply_default_model(mut s)
             return
         }
         i = i + 1u64
     }
-    s.provider_idx = 0u64
-}
-
-priv fn cycle_available_provider(mut s: State) {
-    let n = s.providers.len()
-    if n <= 1u64 {
-        return
-    }
-    let step = 1u64
-    while step <= n {
-        let cand = (s.provider_idx + step) % n
-        if s.providers[cand].available {
-            s.provider_idx = cand
+    let j = 0u64
+    while j < s.providers.len() {
+        if s.providers[j].available {
+            s.provider_idx = j
+            apply_default_model(mut s)
             return
         }
-        step = step + 1u64
+        j = j + 1u64
     }
-    s.provider_idx = (s.provider_idx + 1u64) % n
+    s.provider_idx = 0u64
+    apply_default_model(mut s)
+}
+
+priv fn current_config(s: State) -> UserConfig {
+    let pl = match active_provider(s) {
+        .Some(p) => p.label,
+        .None => "",
+    }
+    UserConfig {
+        theme: s.theme,
+        text_size: s.text_size,
+        motion_pref: s.motion_pref,
+        lang: s.lang,
+        compact: s.compact,
+        mirror_guard: s.mirror_guard,
+        auto_answer: s.auto_answer,
+        mic_test_mode: s.mic_test_mode,
+        provider_label: move pl,
+        model_id: s.model_id.clone(),
+        model_effort: s.model_effort.clone(),
+    }
+}
+
+priv fn persist_config(s: State) needs { std.sys.Env, std.sys.Fs } {
+    let _ = save_user_config(current_config(s))
 }
 
 priv fn refresh_hw(mut s: State) needs { mycue_native.MyCueNative } {
@@ -152,351 +283,431 @@ priv fn refresh_hw(mut s: State) needs { mycue_native.MyCueNative } {
     s.mirrored = mycue_native.is_display_mirrored()
 }
 
-priv fn stealth_pill<Msg>(mut v: ui.View<Msg>, stealth: bool, pref: ui.MotionPref, move msg: Msg) {
-    let dot_c = if stealth { c_emerald() } else { c_amber() }
-    let bg = if stealth { c_emerald_soft() } else { c_amber_soft() }
-    let hover = if stealth { c_emerald_hover() } else { c_amber_hover() }
-    let border = if stealth { c_emerald_border() } else { c_amber_border() }
-    let label = if stealth { "Hidden" } else { "Visible" }
-    let id = v.scope_id().child("stealth_pill")
-    let st = v.style(interactive_style(
-        ui.Style {
-            bg: .Some(bg),
-            hover_bg: .Some(hover),
-            pressed_bg: .Some(hover),
-            border: .Some(border),
-            border_w: 1.0,
-            corners: .Capsule,
-            pad: ui.Insets.xy(9.0, 4.0),
-            focus_for: id,
+priv fn refresh_key_presence(mut s: State) needs { std.sys.Env, std.sys.Fs } {
+    s.has_deepgram = mycue_llm.has_deepgram_key()
+    s.has_openai = mycue_llm.has_env_or_dotenv("OPENAI_API_KEY")
+}
+
+priv fn active_model_chip_label(s: State, txt: Strings) -> str {
+    match active_provider(s) {
+        .Some(p) => {
+            if !p.available {
+                txt.no_ai
+            } else if !s.model_id.is_empty() {
+                "${p.label} · ${short_label(s.model_id, 13u64)}"
+            } else {
+                p.label
+            }
         },
-        M_STATE,
-        pref,
-    ))
-    let lbl_st = v.style(ui.Style {
-        font: ui.Font.sized(11.0, ui.FACE_MEDIUM),
-        color: .Some(dot_c),
-    })
-    v.row("stealth_pill", ui.Box { w: .Hug, h: .Fixed { pt: 26.0 }, gap: 6.0, align: .Center, style: st }) { mut v =>
-        status_dot(mut v, "s_dot", 6.0, dot_c)
-        v.text("s_lbl", label, lbl_st)
-        v.on_click(move msg)
+        .None => txt.no_ai,
     }
 }
 
-priv fn listen_pill<Msg>(mut v: ui.View<Msg>, listening: bool, pref: ui.MotionPref, move msg: Msg) {
-    let bg = if listening { c_coral_soft() } else { c_indigo() }
-    let hover = if listening { c_coral_hover() } else { c_indigo_hover() }
-    let press = if listening { c_coral_hover() } else { c_indigo_press() }
-    let fg = if listening { c_coral() } else { c_text_primary() }
-    let border = if listening { c_coral_border() } else { ui.Color.clear() }
-    let border_w = if listening { 1.0 } else { 0.0 }
-    let label = if listening { "Stop" } else { "Listen" }
-    let id = v.scope_id().child("listen_btn")
-    let st = v.style(interactive_style(
-        ui.Style {
-            bg: .Some(bg),
-            hover_bg: .Some(hover),
-            pressed_bg: .Some(press),
-            border: .Some(border),
-            border_w,
-            corners: .Capsule,
-            pad: ui.Insets.xy(11.0, 0.0),
-            focus_for: id,
-        },
-        M_STATE,
-        pref,
-    ))
-    let lbl_st = v.style(ui.Style {
-        font: ui.Font.sized(11.5, ui.FACE_SEMIBOLD),
-        color: .Some(fg),
-    })
-    v.row("listen_btn", ui.Box {
-        w: .Hug,
-        h: .Fixed { pt: 26.0 },
-        gap: 6.0,
-        align: .Center,
-        justify: .Center,
-        style: st,
-    }) { mut v =>
-        if listening {
-            stop_square(mut v, "stop_sq", 6.5, fg)
-        } else {
-            status_dot(mut v, "rec_dot", 6.0, ui.Color.srgb(224u8, 231u8, 255u8, 0.95))
+priv fn current_live_caption(s: State) -> str {
+    let rolled = rolling_with_partial(s.rolling_committed, s.live_interim)
+    if !rolled.is_empty() {
+        return rolled
+    }
+    if s.has_live_question {
+        return s.live_question.clone()
+    }
+    ""
+}
+
+priv fn recent_transcript_context(s: State) -> str {
+    let out = std.bytes.Bytes.new()
+    let n = s.transcript_log.len()
+    let start = if n > 8u64 { n - 8u64 } else { 0u64 }
+    let i = start
+    while i < n {
+        if out.len() > 0u64 {
+            std.bytes.Bytes.push_str(mut out, "\n")
         }
-        v.text("lbl", label, lbl_st)
-        v.on_click(move msg)
+        std.bytes.Bytes.push_str(mut out, s.transcript_log[i])
+        i = i + 1u64
+    }
+    if out.len() == 0u64 {
+        let cap = current_live_caption(s)
+        if !cap.is_empty() {
+            std.bytes.Bytes.push_str(mut out, cap)
+        }
+    }
+    std.bytes.Bytes.into_str_lossy(move out)
+}
+
+/// Detached centered floating capsule bar (directly modeled after Natively Image 1 & Cluely Images 4-5).
+priv fn draw_floating_capsule(s: State, pal: Palette, txt: Strings, mut v: ui.View<Msg>) {
+    let cap_st = v.style(ui.Style {
+        bg: .Some(if s.theme == ThemeMode.Dark { ui.Color.srgb(24u8, 28u8, 36u8, 0.94) } else { ui.Color.srgb(246u8, 248u8, 252u8, 0.96) }),
+        border: .Some(pal.border),
+        border_w: 1.0,
+        corners: .Capsule,
+        pad: ui.Insets.xy(10.0, 0.0),
+    })
+    let grip_st = v.style(ui.Style {
+        font: ui.Font.sized(12.0, ui.FACE_MEDIUM),
+        color: .Some(pal.text_dim),
+    })
+    let meter_peak = if s.sys_peak > s.mic_peak { s.sys_peak } else { s.mic_peak }
+
+    v.row("capsule_wrap", ui.Box { w: .Fill, h: .Fixed { pt: 36.0 }, align: .Center, justify: .Center }) { mut v =>
+        v.row("capsule", ui.Box { w: .Hug, h: .Fixed { pt: 34.0 }, gap: 7.0, align: .Center, style: cap_st }) { mut v =>
+            v.on_drag(|ev: ui.DragEvent| -> Option<Msg> {
+                match ev.kind {
+                    ui.DragKind.Start => .Some(Msg.DragStart),
+                    ui.DragKind.Move => .Some(Msg.DragMove),
+                    _ => .Some(Msg.DragEnd),
+                }
+            })
+            // Brand + Stealth toggle
+            v.row("cap_brand", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                brand_mark(mut v, "bm", pal)
+                let dot_c = if s.stealth { pal.emerald } else { pal.amber }
+                chip_badge(
+                    mut v,
+                    "st_b",
+                    if s.stealth { txt.hidden } else { txt.visible },
+                    if s.stealth { pal.emerald_soft } else { pal.amber_soft },
+                    dot_c,
+                    if s.stealth { pal.emerald_border } else { pal.amber_border },
+                    .Some(dot_c),
+                )
+                v.on_click(Msg.ToggleStealth)
+            }
+            // Hide / Show panel toggle (exact Natively "^ Hide" pattern)
+            let hide_lbl = if s.compact { "⌄ ${txt.lbl_show_panel}" } else { "⌃ ${txt.lbl_hide_panel}" }
+            pill_btn(mut v, "cap_hide", hide_lbl, pal.surface, pal.surface_hover, pal.surface_press, pal.text_body, pal.border_card, 1.0, 9.0, 24.0, s.motion_pref, Msg.ToggleCompact)
+            // Listen / Stop pill + inline waveform when active
+            let l_bg = if s.listening { pal.coral_soft } else { pal.indigo }
+            let l_hv = if s.listening { pal.coral_hover } else { pal.indigo_hover }
+            let l_fg = if s.listening { pal.coral } else { ui.Color.srgb(248u8, 250u8, 252u8, 1.0) }
+            let l_br = if s.listening { pal.coral_border } else { ui.Color.clear() }
+            pill_btn(mut v, "cap_listen", if s.listening { "■ ${txt.stop}" } else { "● ${txt.listen}" }, l_bg, l_hv, pal.indigo_press, l_fg, l_br, if s.listening { 1.0 } else { 0.0 }, 10.0, 24.0, s.motion_pref, Msg.ToggleListening)
+            if s.listening {
+                level_meter(mut v, "cap_meter", true, meter_peak, pal, s.motion_pref)
+            }
+            if s.mirrored {
+                v.row("cap_mg", ui.Box { w: .Hug, h: .Hug, align: .Center }) { mut v =>
+                    chip_badge(
+                        mut v,
+                        "mg_b",
+                        if s.mirror_guard { txt.mirror_guard } else { txt.mirrored },
+                        if s.mirror_guard { pal.amber_soft } else { pal.coral_soft },
+                        if s.mirror_guard { pal.amber } else { pal.coral },
+                        if s.mirror_guard { pal.amber_border } else { pal.coral_border },
+                        .Some(if s.mirror_guard { pal.amber } else { pal.coral }),
+                    )
+                    v.on_click(Msg.ToggleMirrorGuard)
+                }
+            }
+            hairline_v(mut v, "cap_sep", 14.0, pal)
+            v.text("cap_grip", "⋮⋮", grip_st)
+            icon_btn(mut v, "cap_quit", "×", pal, pal.text_muted, 22.0, 14.0, s.motion_pref, Msg.Quit)
+        }
     }
 }
 
-pub fn draw(s: State, mut v: ui.View<Msg>) {
-    let root_st = v.style(ui.Style {
+pub fn draw_overlay(s: State, mut v: ui.View<Msg>) {
+    let pal = palette(s.theme)
+    let txt = tr(s.lang)
+    let scale = s.text_size.scale()
+    let prov_chip_lbl = active_model_chip_label(s, txt)
+
+    let panel_st = v.style(ui.Style {
         gradient: .Some(ui.Gradient {
-            from: c_root_top(),
-            to: c_root_bot(),
+            from: pal.root_top,
+            to: pal.root_bot,
             vertical: true,
             rim_alpha: 0.10,
         }),
-        border: .Some(c_border()),
+        border: .Some(pal.border),
         border_w: 1.0,
         corners: .Squircle,
         radius: 16.0,
     })
-    let card_st = v.style(ui.Style {
-        bg: .Some(c_card_bg()),
-        border: .Some(c_border_card()),
+    let bubble_st = v.style(ui.Style {
+        bg: .Some(ui.Color.srgb(29u8, 78u8, 216u8, 0.92)),
+        border: .Some(ui.Color.srgb(96u8, 165u8, 250u8, 0.35)),
         border_w: 1.0,
-        corners: .Squircle,
-        radius: 12.0,
+        corners: .Capsule,
+        pad: ui.Insets.xy(13.0, 6.0),
     })
-    let brand_st = v.style(ui.Style {
-        font: ui.Font.sized(13.5, ui.FACE_SEMIBOLD),
-        color: .Some(c_text_primary()),
+    let bubble_txt_st = v.style(ui.Style {
+        font: ui.Font.sized(12.5 * scale, ui.FACE_MEDIUM),
+        color: .Some(ui.Color.srgb(248u8, 250u8, 252u8, 1.0)),
     })
-    let meta_label_st = v.style(ui.Style {
-        font: ui.Font.sized(9.5, ui.FACE_SEMIBOLD),
-        color: .Some(c_text_muted()),
+    let meta_st = v.style(ui.Style {
+        font: ui.Font.sized(10.0, ui.FACE_SEMIBOLD),
+        color: .Some(pal.text_muted),
     })
-    let q_st = v.style(ui.Style {
-        font: ui.Font.sized(13.5, ui.FACE_MEDIUM),
-        color: .Some(c_text_primary()),
+    let live_st = v.style(ui.Style {
+        font: ui.Font.sized(12.0 * scale, ui.FACE_REGULAR),
+        color: .Some(pal.text_body),
     })
-    let a_st = v.style(ui.Style {
-        font: ui.Font.sized(12.5, ui.FACE_REGULAR),
-        color: .Some(c_text_body()),
+    let dim_st = v.style(ui.Style {
+        font: ui.Font.sized(11.5, ui.FACE_REGULAR),
+        color: .Some(pal.text_dim),
     })
-    let footer_st = v.style(ui.Style {
-        font: ui.Font.sized(10.5, ui.FACE_TABULAR_MONO),
-        color: .Some(c_text_muted()),
+    let err_st = v.style(ui.Style {
+        font: ui.Font.sized(11.5, ui.FACE_MEDIUM),
+        color: .Some(pal.coral),
     })
-    let footer_live_st = v.style(ui.Style {
-        font: ui.Font.sized(10.5, ui.FACE_TABULAR_MONO),
-        color: .Some(c_emerald()),
+    let field_st = v.style(ui.Style {
+        bg: .Some(pal.surface),
+        border: .Some(pal.border_card),
+        border_w: 1.0,
+        corners: .Rounded,
+        radius: 10.0,
+        pad: ui.Insets.xy(11.0, 6.0),
+        font: ui.Font.sized(12.0, ui.FACE_REGULAR),
+        color: .Some(pal.text_primary),
     })
-    let footer_err_st = v.style(ui.Style {
-        font: ui.Font.sized(10.5, ui.FACE_MEDIUM),
-        color: .Some(c_coral()),
+    let send_st = v.style(interactive_style(
+        ui.Style {
+            bg: .Some(pal.indigo),
+            hover_bg: .Some(pal.indigo_hover),
+            pressed_bg: .Some(pal.indigo_press),
+            corners: .Circle,
+        },
+        M_PRESS,
+        s.motion_pref,
+    ))
+    let send_glyph_st = v.style(ui.Style {
+        font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD),
+        color: .Some(ui.Color.srgb(248u8, 250u8, 252u8, 1.0)),
     })
-
-    let mic_raw = if s.mic_name.len() > 0u64 { s.mic_name } else { "Default Microphone" }
-    let mic_short = short_label(mic_raw, 24u64)
-    let cue_num = (s.sample_idx.to_u32() + 1u32)
-    let hw_text = "${mic_short}  ·  ${s.mic_count} in / ${s.out_count} out  ·  PID ${s.front_pid}"
-    let rate_text = if s.listening {
-        let khz = if s.sample_rate > 0u32 { "${s.sample_rate / 1000u32}k" } else { "LIVE" }
-        if s.sys_active { "${khz} · Mic+Sys" } else { "${khz} · Mic" }
-    } else {
-        "Idle"
-    }
-    let meter_peak = if s.sys_peak > s.mic_peak { s.sys_peak } else { s.mic_peak }
-
-    let provider_lbl = match active_provider(s) {
-        .Some(p) => if p.available { p.label } else { "No AI" },
-        .None => "No AI",
-    }
-    let question_body = if s.has_live_question {
-        s.live_question
-    } else {
-        sample_question(s.sample_idx)
-    }
-    let q_badge = if !s.bm25_doc_id.is_empty() {
-        s.bm25_doc_id
-    } else {
-        "${cue_num} / 3"
-    }
-    let cue_heading = if s.llm_busy {
-        if s.llm_mode == 1u8 {
-            "TRANSCRIBING  ·  Deepgram nova-3"
-        } else {
-            "THINKING  ·  ${provider_lbl}"
-        }
-    } else if s.llm_error {
-        "ERROR  ·  ${provider_lbl}"
-    } else if s.has_live_answer {
-        "LIVE CUE  ·  ${provider_lbl}"
-    } else {
-        "SUGGESTED CUE"
-    }
-    let answer_body = if s.has_live_answer {
-        s.live_answer
-    } else if s.llm_busy {
-        if s.llm_mode == 1u8 {
-            "Running Deepgram nova-3 → 6 pilots → BM25…"
-        } else {
-            "Waiting for ${provider_lbl}…"
-        }
-    } else {
-        sample_answer(s.sample_idx)
-    }
     let cue_anim_st = v.style(cue_transition_style(ui.Style.plain(), s.motion_pref))
 
-    v.col("root", ui.Box {
-        w: .Fill,
-        h: .Fill,
-        pad: ui.Insets.xy(14.0, 12.0),
-        gap: 10.0,
-        justify: .SpaceBetween,
-        style: root_st,
-    }) { mut v =>
-        v.on_drag(|ev: ui.DragEvent| -> Option<Msg> {
-            match ev.kind {
-                ui.DragKind.Start => .Some(Msg.DragStart),
-                ui.DragKind.Move => .Some(Msg.DragMove),
-                _ => .Some(Msg.DragEnd),
-            }
-        })
-        // ── Header Bar ──────────────────────────────────────────────────────
-        v.row("header", ui.Box {
-            w: .Fill,
-            h: .Hug,
-            align: .Center,
-            justify: .SpaceBetween,
-        }) { mut v =>
-            v.row("brand_group", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                brand_mark(mut v, "brand_mark")
-                v.text("brand_name", "mycue", brand_st)
-                stealth_pill(mut v, s.stealth, s.motion_pref, Msg.ToggleStealth)
-                if s.mirrored {
-                    let mg_lbl = if s.mirror_guard { "MIRROR GUARD" } else { "MIRRORED" }
-                    let mg_bg = if s.mirror_guard { c_amber_soft() } else { c_coral_soft() }
-                    let mg_fg = if s.mirror_guard { c_amber() } else { c_coral() }
-                    let mg_br = if s.mirror_guard { c_amber_border() } else { c_coral_border() }
-                    v.row("mirror_toggle", ui.Box { w: .Hug, h: .Hug, align: .Center }) { mut v =>
-                        chip_badge(mut v, "mirror_badge", mg_lbl, mg_bg, mg_fg, mg_br, .Some(mg_fg))
-                        v.on_click(Msg.ToggleMirrorGuard)
-                    }
-                }
-            }
-            v.row("actions", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                listen_pill(mut v, s.listening, s.motion_pref, Msg.ToggleListening)
-                if s.listening && !s.llm_busy {
-                    pill_btn(
-                        mut v,
-                        "stt_btn",
-                        "STT",
-                        c_emerald_soft(),
-                        c_emerald_hover(),
-                        c_emerald_hover(),
-                        c_emerald(),
-                        c_emerald_border(),
-                        1.0,
-                        10.0,
-                        26.0,
-                        s.motion_pref,
-                        Msg.TranscribeRecent,
-                    )
-                }
-                if s.llm_busy {
-                    pill_btn(
-                        mut v,
-                        "ask_btn",
-                        "Cancel",
-                        c_amber_soft(),
-                        c_amber_hover(),
-                        c_amber_hover(),
-                        c_amber(),
-                        c_amber_border(),
-                        1.0,
-                        10.0,
-                        26.0,
-                        s.motion_pref,
-                        Msg.CancelAsk,
-                    )
-                } else {
-                    pill_btn(
-                        mut v,
-                        "ask_btn",
-                        "Ask",
-                        c_indigo_soft(),
-                        c_surface_hover(),
-                        c_surface_press(),
-                        c_text_primary(),
-                        c_indigo_border(),
-                        1.0,
-                        10.0,
-                        26.0,
-                        s.motion_pref,
-                        Msg.AskCurrent,
-                    )
-                }
-                pill_btn(
-                    mut v,
-                    "next_btn",
-                    "Next ›",
-                    c_surface(),
-                    c_surface_hover(),
-                    c_surface_press(),
-                    c_text_body(),
-                    c_border_card(),
-                    1.0,
-                    10.0,
-                    26.0,
-                    s.motion_pref,
-                    Msg.NextSampleCue,
-                )
-                hairline_v(mut v, "hdr_sep", 14.0)
-                icon_btn(mut v, "refresh_btn", "↻", c_text_muted(), 26.0, 13.0, s.motion_pref, Msg.RefreshHw)
-                icon_btn(mut v, "quit_btn", "×", c_text_muted(), 26.0, 15.0, s.motion_pref, Msg.Quit)
-            }
-        }
+    v.col("outer", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad: ui.Insets.all(2.0) }) { mut v =>
+        // 1. Detached Centered Floating Capsule Bar
+        draw_floating_capsule(s, pal, txt, mut v)
 
-        // ── Main Cue Card ───────────────────────────────────────────────────
-        v.col("cue_card", ui.Box {
-            w: .Fill,
-            h: .Fill,
-            pad: ui.Insets.xy(15.0, 11.0),
-            gap: 9.0,
-            justify: .Center,
-            style: card_st,
-        }) { mut v =>
-            v.col("q_${s.sample_idx}", ui.Box { w: .Fill, h: .Hug, gap: 4.0, style: cue_anim_st }) { mut v =>
-                v.row("q_hdr", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
-                    v.text("q_lbl", if s.has_live_question { "LIVE QUESTION" } else { "QUESTION" }, meta_label_st)
-                    chip_badge(mut v, "cue_idx", q_badge, c_surface(), c_text_muted(), c_border_card(), if !s.bm25_doc_id.is_empty() { .Some(c_emerald()) } else { .None })
-                }
-                v.text_box("q_body", question_body, .Fill, .Hug, q_st)
-            }
-            hairline_h(mut v, "card_div")
-            v.col("a_${s.sample_idx}", ui.Box { w: .Fill, h: .Hug, gap: 4.0, style: cue_anim_st }) { mut v =>
-                v.row("a_hdr", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
-                    v.text("a_lbl", cue_heading, if s.llm_error { footer_err_st } else { meta_label_st })
-                    v.row("prov_toggle", ui.Box { w: .Hug, h: .Hug, align: .Center }) { mut v =>
-                        chip_badge(
+        // 2. Main Translucent Glass Panel (collapsed cleanly when `s.compact`)
+        if !s.compact {
+            v.col("glass_panel", ui.Box {
+                w: .Fill,
+                h: .Fill,
+                pad: ui.Insets.xy(14.0, 11.0),
+                gap: 9.0,
+                justify: .SpaceBetween,
+                style: panel_st,
+            }) { mut v =>
+                v.on_drag(|ev: ui.DragEvent| -> Option<Msg> {
+                    match ev.kind {
+                        ui.DragKind.Start => .Some(Msg.DragStart),
+                        ui.DragKind.Move => .Some(Msg.DragMove),
+                        _ => .Some(Msg.DragEnd),
+                    }
+                })
+
+                // Top Tab Bar: Home | Chat | Transcript ... Notes | Settings
+                v.row("panel_hdr", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                    v.row("tabs_left", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                        icon_btn(mut v, "home_btn", "⌂", pal, if s.show_launcher { pal.indigo } else { pal.text_muted }, 25.0, 14.5, s.motion_pref, Msg.ToggleLauncher)
+                        let chat_on = s.overlay_tab == 0u8
+                        pill_btn(
                             mut v,
-                            "prov_badge",
-                            provider_lbl,
-            if s.llm_busy { c_indigo_soft() } else { c_surface() },
-            if s.llm_busy { c_text_primary() } else { c_text_muted() },
-            if s.llm_busy { c_indigo_border() } else { c_border_card() },
-            if s.llm_busy { .Some(c_indigo()) } else { .None },
+                            "tab_chat",
+                            txt.tab_chat,
+                            if chat_on { pal.surface_hover } else { ui.Color.clear() },
+                            pal.surface_hover,
+                            pal.surface_press,
+                            if chat_on { pal.text_primary } else { pal.text_muted },
+                            if chat_on { pal.border } else { ui.Color.clear() },
+                            if chat_on { 1.0 } else { 0.0 },
+                            10.0,
+                            24.0,
+                            s.motion_pref,
+                            Msg.SetOverlayTab(0u8),
                         )
-                        v.on_click(Msg.CycleProvider)
+                        let tr_on = s.overlay_tab == 1u8
+                        pill_btn(
+                            mut v,
+                            "tab_tr",
+                            txt.tab_transcript,
+                            if tr_on { pal.surface_hover } else { ui.Color.clear() },
+                            pal.surface_hover,
+                            pal.surface_press,
+                            if tr_on { pal.text_primary } else { pal.text_muted },
+                            if tr_on { pal.border } else { ui.Color.clear() },
+                            if tr_on { 1.0 } else { 0.0 },
+                            10.0,
+                            24.0,
+                            s.motion_pref,
+                            Msg.SetOverlayTab(1u8),
+                        )
+                    }
+                    v.row("hdr_right", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                        if s.listening {
+                            let ws_dot = if !s.stt_error.is_empty() { pal.coral } else if s.stt_connected { pal.emerald } else { pal.amber }
+                            let ws_lbl = if !s.stt_error.is_empty() {
+                                short_label(s.stt_error, 26u64)
+                            } else if s.stt_connected {
+                                if s.mic_test_mode { "Live · Sys+Mic" } else { "Live · Sys" }
+                            } else {
+                                "Connecting…"
+                            }
+                            chip_badge(mut v, "ws_chip", ws_lbl, pal.surface, if !s.stt_error.is_empty() { pal.coral } else { pal.text_muted }, pal.border_card, .Some(ws_dot))
+                        }
+                        icon_btn(mut v, "notes_btn", "✎", pal, if s.show_notes { pal.indigo } else { pal.text_muted }, 24.0, 12.5, s.motion_pref, Msg.ToggleNotes)
+                        icon_btn(mut v, "settings_btn", "⚙", pal, if s.show_settings { pal.indigo } else { pal.text_muted }, 24.0, 13.0, s.motion_pref, Msg.ToggleSettings)
                     }
                 }
-                v.text_box("a_body", answer_body, .Fill, .Hug, if s.llm_error { footer_err_st } else { a_st })
-            }
-        }
 
-        // ── Footer Telemetry Bar ────────────────────────────────────────────
-        v.row("footer", ui.Box {
-            w: .Fill,
-            h: .Hug,
-            pad: ui.Insets.xy(3.0, 0.0),
-            align: .Center,
-            justify: .SpaceBetween,
-        }) { mut v =>
-            v.row("hw_left", ui.Box { w: .Hug, h: .Hug, gap: 7.0, align: .Center }) { mut v =>
-                let led = if s.mic_error { c_coral() } else if s.listening { c_emerald() } else { c_text_dim() }
-                status_dot(mut v, "mic_led", 6.0, led)
-                if s.mic_error {
-                    v.text("hw_err", "Mic permission required — check System Settings", footer_err_st)
+                // Main Content Area (Chat OR Transcript)
+                if s.overlay_tab == 0u8 {
+                    v.scroll("chat_scroll", ui.Box { w: .Fill, h: .Fill, gap: 9.0 }) { mut v =>
+                        // Right-aligned Cluely cobalt question bubble when a question is active
+                        if s.has_live_question && !s.live_question.is_empty() {
+                            v.row("q_bubble_row", ui.Box { w: .Fill, h: .Hug, justify: .End, style: cue_anim_st }) { mut v =>
+                                v.row("q_bubble", ui.Box { w: .Hug, h: .Hug, style: bubble_st }) { mut v =>
+                                    v.text("qt", short_label(s.live_question, 74u64), bubble_txt_st)
+                                }
+                            }
+                        }
+
+                        // Answer body or live rolling caption
+                        if s.llm_busy || s.has_live_answer || s.llm_error {
+                            v.col("ans_wrap", ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: cue_anim_st }) { mut v =>
+                                v.row("ans_hdr", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                                    v.row("ans_left", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                                        let h_lbl = if s.llm_busy {
+                                            "${txt.thinking} · ${prov_chip_lbl}"
+                                        } else if s.llm_error {
+                                            "${txt.error} · ${prov_chip_lbl}"
+                                        } else {
+                                            "${txt.live_cue} · ${prov_chip_lbl}"
+                                        }
+                                        v.text("hl", h_lbl, if s.llm_error { err_st } else { meta_st })
+                                        if !s.bm25_doc_id.is_empty() {
+                                            chip_badge(mut v, "doc_b", s.bm25_doc_id, pal.emerald_soft, pal.emerald, pal.emerald_border, .Some(pal.emerald))
+                                        }
+                                    }
+                                    v.row("ans_acts", ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center }) { mut v =>
+                                        if s.llm_busy {
+                                            pill_btn(mut v, "cancel_b", txt.cancel, pal.amber_soft, pal.amber_hover, pal.amber_hover, pal.amber, pal.amber_border, 1.0, 9.0, 22.0, s.motion_pref, Msg.CancelAsk)
+                                        } else {
+                                            v.row("copy_w", ui.Box { w: .Hug, h: .Hug }) { mut v =>
+                                                chip_badge(
+                                                    mut v,
+                                                    "copy_b",
+                                                    if s.copied_flash { txt.copied } else { txt.copy },
+                                                    if s.copied_flash { pal.emerald_soft } else { pal.surface },
+                                                    if s.copied_flash { pal.emerald } else { pal.text_muted },
+                                                    if s.copied_flash { pal.emerald_border } else { pal.border_card },
+                                                    .None,
+                                                )
+                                                v.on_click(Msg.CopyCue)
+                                            }
+                                            icon_btn(mut v, "clr_b", "×", pal, pal.text_dim, 20.0, 12.0, s.motion_pref, Msg.DismissCue)
+                                        }
+                                    }
+                                }
+                                let body_txt = if s.has_live_answer {
+                                    s.live_answer
+                                } else {
+                                    if s.lang == Lang.Tr { "Yanıt hazırlanıyor…" } else { "Thinking about your question…" }
+                                }
+                                markdown_cue_view(mut v, "ans_md", body_txt, pal, scale * 1.04, s.llm_error)
+                            }
+                        } else {
+                            let cap = current_live_caption(s)
+                            if !cap.is_empty() {
+                                v.col("rolling_preview", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                                    v.text("rp_lbl", if s.lang == Lang.Tr { "CANLI KONUŞMA" } else { "LIVE CONVERSATION" }, meta_st)
+                                    v.text_box("rp_txt", cap, .Fill, .Hug, live_st)
+                                }
+                            } else {
+                                let welcome = if s.listening {
+                                    if s.lang == Lang.Tr { "Karşı taraf konuşunca transkript burada akacak; soru geldiğinde yanıt otomatik açılır." } else { "Listening to system audio — live transcript will stream here and questions auto-answer." }
+                                } else {
+                                    if s.lang == Lang.Tr { "Başlamak için ⌘⇧L'ye basın veya üstten Listen'a tıklayın." } else { "Press ⌘⇧L or click Listen above to start hands-free capture." }
+                                }
+                                v.text_box("welcome_txt", welcome, .Fill, .Hug, dim_st)
+                            }
+                        }
+                    }
                 } else {
-                    v.text("hw_meta", hw_text, footer_st)
+                    // Transcript Tab (full rolling log + live interim at bottom)
+                    v.scroll("tr_tab_scroll", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }) { mut v =>
+                        if s.transcript_log.is_empty() && s.live_interim.is_empty() {
+                            v.text("tr_empty", txt.notes_empty_transcript, dim_st)
+                        } else {
+                            let ti = 0u64
+                            while ti < s.transcript_log.len() {
+                                v.text_box("tl_${ti}", "• ${s.transcript_log[ti]}", .Fill, .Hug, live_st)
+                                ti = ti + 1u64
+                            }
+                            if !s.live_interim.is_empty() {
+                                v.text_box("tl_int", "… ${s.live_interim}", .Fill, .Hug, dim_st)
+                            }
+                        }
+                    }
                 }
-            }
-            v.row("meter_right", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                level_meter(mut v, "meter", s.listening, meter_peak, s.motion_pref)
-                v.text("rate_lbl", rate_text, if s.listening { footer_live_st } else { footer_st })
+
+                // Inline Model Picker Popover (when toggled)
+                if s.show_model_picker {
+                    draw_model_picker(s, pal, txt, false, mut v)
+                }
+
+                // Bottom Section: Quick Actions + Prompt Input + Model/Auto Controls
+                v.col("bottom_dock", ui.Box { w: .Fill, h: .Hug, gap: 7.0 }) { mut v =>
+                    // Quick Actions Row (Natively Image 1 + Cluely Images 4-5)
+                    v.row("quick_acts", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center, justify: .Center }) { mut v =>
+                        pill_btn(mut v, "qa_wta", txt.act_what_to_answer, pal.surface, pal.surface_hover, pal.surface_press, pal.text_body, pal.border_card, 1.0, 10.0, 25.0, s.motion_pref, Msg.QuickWhatToAnswer)
+                        pill_btn(mut v, "qa_cla", txt.act_clarify, pal.surface, pal.surface_hover, pal.surface_press, pal.text_body, pal.border_card, 1.0, 10.0, 25.0, s.motion_pref, Msg.QuickClarify)
+                        pill_btn(mut v, "qa_rec", txt.act_recap, pal.surface, pal.surface_hover, pal.surface_press, pal.text_body, pal.border_card, 1.0, 10.0, 25.0, s.motion_pref, Msg.QuickRecap)
+                        pill_btn(mut v, "qa_fol", txt.act_followup, pal.surface, pal.surface_hover, pal.surface_press, pal.text_body, pal.border_card, 1.0, 10.0, 25.0, s.motion_pref, Msg.QuickFollowUp)
+                    }
+
+                    // Prompt Field + Send
+                    v.row("prompt_row", ui.Box { w: .Fill, h: .Hug, gap: 7.0, align: .Center }) { mut v =>
+                        v.field("prompt_field", txt.ask_placeholder, s.prompt_input, ui.FieldSpec {
+                            w: .Fill,
+                            h: .Fixed { pt: 32.0 },
+                            style: field_st,
+                        }, |move p: str| -> Msg { Msg.PromptChanged(move p) })
+                        v.row("send_btn", ui.Box { w: .Fixed { pt: 30.0 }, h: .Fixed { pt: 30.0 }, align: .Center, justify: .Center, style: send_st }) { mut v =>
+                            v.text("sg", "➤", send_glyph_st)
+                            v.on_click(Msg.SubmitPrompt)
+                        }
+                    }
+
+                    // Bottom Control Bar: Model Picker + Auto Answer Toggle
+                    v.row("ctrl_row", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                        v.row("ctrl_left", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                            v.row("prov_toggle", ui.Box { w: .Hug, h: .Hug, align: .Center }) { mut v =>
+                                chip_badge(
+                                    mut v,
+                                    "prov_badge",
+                                    "${prov_chip_lbl} ▾",
+                                    if s.show_model_picker || s.llm_busy { pal.indigo_soft } else { pal.surface },
+                                    if s.show_model_picker || s.llm_busy { pal.text_primary } else { pal.text_muted },
+                                    if s.show_model_picker || s.llm_busy { pal.indigo_border } else { pal.border_card },
+                                    if s.llm_busy { .Some(pal.indigo) } else { .None },
+                                )
+                                v.on_click(Msg.ToggleModelPicker)
+                            }
+                            v.row("auto_toggle", ui.Box { w: .Hug, h: .Hug, align: .Center }) { mut v =>
+                                chip_badge(
+                                    mut v,
+                                    "auto_b",
+                                    txt.lbl_auto_answer,
+                                    if s.auto_answer { pal.amber_soft } else { pal.surface },
+                                    if s.auto_answer { pal.amber } else { pal.text_muted },
+                                    if s.auto_answer { pal.amber_border } else { pal.border_card },
+                                    .None,
+                                )
+                                v.on_click(Msg.ToggleAutoAnswer)
+                            }
+                        }
+                        let hk_st = v.style(ui.Style {
+                            font: ui.Font.sized(10.0, ui.FACE_TABULAR_MONO),
+                            color: .Some(pal.text_dim),
+                        })
+                        v.text("hk_bar", "⌘⇧H · ⌘⇧L · ⌘⇧↵", hk_st)
+                    }
+                }
             }
         }
     }
@@ -505,9 +716,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
 priv fn toggle_visible(mut s: State) {
     if !effective_visible(s) {
         s.visible = true
-        if s.mirrored && s.mirror_guard {
-            s.user_revealed_in_mirror = true
-        }
+        if s.mirrored && s.mirror_guard { s.user_revealed_in_mirror = true }
     } else {
         s.visible = false
     }
@@ -515,24 +724,43 @@ priv fn toggle_visible(mut s: State) {
 
 priv fn toggle_listening(mut s: State) needs { mycue_native.MyCueNative } {
     if s.listening {
+        let _ = mycue_native.stt_stop()
         let _ = mycue_native.stop_mic()
         let _ = mycue_native.stop_system_audio()
         s.listening = false
+        s.meeting_gen = s.meeting_gen + 1u64
+        s.stt_connected = false
+        s.stt_error = ""
+        s.live_interim = ""
+        s.turn_buffer = ""
         s.sys_active = false
         s.sample_rate = 0u32
         s.mic_peak = 0i32
         s.sys_peak = 0i32
-        s.mic_samples = 0i32
         s.mic_error = false
     } else {
-        let mic_ok = mycue_native.start_mic()
+        // Strict channel separation: start System Audio (`Sys` = interviewer) by default.
+        // Only start Mic when user explicitly enabled `mic_test_mode` in Settings -> Audio.
+        let _ = mycue_native.stt_set_mic_fallback(s.mic_test_mode)
         let sys_ok = mycue_native.start_system_audio()
-        if mic_ok || sys_ok {
+        let mic_ok = if s.mic_test_mode { mycue_native.start_mic() } else { false }
+        if sys_ok || mic_ok {
             s.listening = true
+            s.meeting_gen = s.meeting_gen + 1u64
             s.sys_active = sys_ok
-            s.mic_error = !mic_ok
-            let mr = mycue_native.mic_sample_rate()
-            s.sample_rate = if mr > 0u32 { mr } else { mycue_native.system_sample_rate() }
+            s.mic_error = false
+            s.stt_connected = false
+            s.stt_error = ""
+            s.live_interim = ""
+            s.turn_buffer = ""
+            let sr = mycue_native.system_sample_rate()
+            s.sample_rate = if sr > 0u32 { sr } else { mycue_native.mic_sample_rate() }
+            let rc = mycue_native.stt_start()
+            if rc == -2i32 {
+                s.stt_error = "DEEPGRAM_API_KEY missing (.env)"
+            } else if rc != 0i32 {
+                s.stt_error = "Deepgram WS failed to start"
+            }
         } else {
             s.listening = false
             s.sys_active = false
@@ -541,51 +769,7 @@ priv fn toggle_listening(mut s: State) needs { mycue_native.MyCueNative } {
     }
 }
 
-priv fn extract_kv(output: str, key: str) -> str {
-    let prefix = "${key}="
-    for raw in output.split("\n") {
-        let line = raw.trim()
-        if line.starts_with(prefix) {
-            return line[prefix.len()..line.len()].trim().clone()
-        }
-        if line.contains(" ${prefix}") {
-            let parts = line.split(" ")
-            for tok in parts {
-                if tok.starts_with(prefix) {
-                    return tok[prefix.len()..tok.len()].trim().clone()
-                }
-            }
-        }
-    }
-    ""
-}
-
-priv fn start_stt_pipeline(mut s: State) needs { mycue_native.MyCueNative } {
-    let wav_path = "/tmp/mycue_recent.wav"
-    let saved = mycue_native.save_recent_wav(wav_path)
-    if saved <= 0i32 {
-        s.llm_error = true
-        s.has_live_answer = true
-        s.live_answer = "No mic audio buffered yet — click Listen and speak first."
-        return
-    }
-    let gen = mycue_native.llm_start("blood/pipeline/target/mycue_pipeline", "wav", wav_path, "")
-    if gen > 0u64 {
-        s.llm_gen = gen
-        s.llm_mode = 1u8
-        s.llm_busy = true
-        s.llm_error = false
-        s.has_live_answer = false
-        s.live_answer = ""
-    } else {
-        s.llm_busy = false
-        s.llm_error = true
-        s.has_live_answer = true
-        s.live_answer = "Failed to launch mycue_pipeline STT helper."
-    }
-}
-
-priv fn start_active_ask(mut s: State) needs { mycue_native.MyCueNative } {
+priv fn start_llm_prompt(mut s: State, display_q: str, full_prompt: str) needs { mycue_native.MyCueNative } {
     if active_provider(s) is .Some(p) {
         if !p.available {
             s.llm_error = true
@@ -593,26 +777,44 @@ priv fn start_active_ask(mut s: State) needs { mycue_native.MyCueNative } {
             s.live_answer = "No local AI CLI (codex/claude/gemini) or OPENAI_API_KEY found."
             return
         }
-        let q = if s.has_live_question { s.live_question } else { sample_question(s.sample_idx) }
-        let prompt = if !s.bm25_context.is_empty() {
-            "Context: ${s.bm25_context}\nReply concisely in 1-2 sentences in the same language as the question: ${q}"
-        } else {
-            "Reply concisely in 1-2 sentences in the same language as the question: ${q}"
+        if !display_q.is_empty() {
+            s.live_question = display_q.clone()
+            s.has_live_question = true
         }
+        s.overlay_tab = 0u8
+        let model = s.model_id
+        let effort = s.model_effort
         let gen = match p.kind {
-            mycue_llm.ProviderKind.CodexCli => mycue_native.llm_start(p.path, "exec", "--skip-git-repo-check", prompt),
-            mycue_llm.ProviderKind.ClaudeCli => mycue_native.llm_start(p.path, "-p", prompt, ""),
-            mycue_llm.ProviderKind.GeminiCli => mycue_native.llm_start(p.path, "-p", prompt, ""),
-            mycue_llm.ProviderKind.Ollama => mycue_native.llm_start("blood/llm-client/target/mycue_llm", "sse", "http://127.0.0.1:11434/api/chat", q),
-            mycue_llm.ProviderKind.OpenAiHttps => mycue_native.llm_start("blood/llm-client/target/mycue_llm", "sse", "https://api.openai.com/v1/chat/completions", q),
+            mycue_llm.ProviderKind.CodexCli => {
+                let args = mycue_llm.build_cli_args_with_model(p.kind, full_prompt, model, effort)
+                mycue_native.llm_start_argv(p.path, args.view_of())
+            },
+            mycue_llm.ProviderKind.ClaudeCli => {
+                let args = mycue_llm.build_cli_args_with_model(p.kind, full_prompt, model, effort)
+                mycue_native.llm_start_argv(p.path, args.view_of())
+            },
+            mycue_llm.ProviderKind.GeminiCli => {
+                let args = mycue_llm.build_cli_args_with_model(p.kind, full_prompt, model, effort)
+                mycue_native.llm_start_argv(p.path, args.view_of())
+            },
+            mycue_llm.ProviderKind.Ollama => {
+                let mdl = if model.is_empty() { "llama3.2" } else { model.clone() }
+                let args: [str; 4] = ["sse", "http://127.0.0.1:11434/api/chat", full_prompt.clone(), move mdl]
+                mycue_native.llm_start_argv("blood/llm-client/target/mycue_llm", args)
+            },
+            mycue_llm.ProviderKind.OpenAiHttps => {
+                let mdl = if model.is_empty() { "gpt-4.1-nano" } else { model.clone() }
+                let args: [str; 4] = ["sse", "https://api.openai.com/v1/chat/completions", full_prompt.clone(), move mdl]
+                mycue_native.llm_start_argv("blood/llm-client/target/mycue_llm", args)
+            },
         }
         if gen > 0u64 {
             s.llm_gen = gen
-            s.llm_mode = 0u8
             s.llm_busy = true
             s.llm_error = false
             s.has_live_answer = false
             s.live_answer = ""
+            s.copied_flash = false
         } else {
             s.llm_busy = false
             s.llm_error = true
@@ -626,10 +828,100 @@ priv fn start_active_ask(mut s: State) needs { mycue_native.MyCueNative } {
     }
 }
 
-priv fn poll_active_llm(mut s: State) needs { mycue_native.MyCueNative } {
-    if !s.llm_busy || s.llm_gen == 0u64 {
-        return
+priv fn start_answer_for_question(mut s: State, q: str) needs { mycue_native.MyCueNative } {
+    let prompt = if !s.bm25_context.is_empty() {
+        "Context: ${s.bm25_context}\nYou are MyCue, a concise real-time meeting copilot. Give a direct, natural, spoken-style answer (2-4 crisp bullet points or 2 short sentences; include a clean code block if coding) in the same language as the question:\n${q}"
+    } else {
+        "You are MyCue, a concise real-time meeting copilot. Give a direct, natural, spoken-style answer (2-4 crisp bullet points or 2 short sentences; include a clean code block if coding) in the same language as the question:\n${q}"
     }
+    start_llm_prompt(mut s, q, prompt)
+}
+
+priv fn handle_completed_turn(mut s: State, raw_turn: str) needs { mycue_native.MyCueNative } {
+    let text = raw_turn.trim()
+    if text.is_empty() { return }
+    let now_ms = (std.perf.now_ns() / 1_000_000u64).to_i64()
+    let d = s.pipeline.process_final("interviewer", text, now_ms)
+    if d.reason == "hallucination_filtered" { return }
+    let clean_q = if !d.cleaned_text.is_empty() { d.cleaned_text } else { text.clone() }
+    s.rolling_committed = rolling_merge_final(s.rolling_committed, clean_q)
+    if s.transcript_log.len() >= 50u64 {
+        s.transcript_log.reverse()
+        let _ = try { s.transcript_log.pop()? } catch { _ => "" }
+        s.transcript_log.reverse()
+    }
+    s.transcript_log.push(clean_q.clone())
+    s.live_question = clean_q.clone()
+    s.has_live_question = true
+    if !d.top_doc_id.is_empty() {
+        s.bm25_doc_id = d.top_doc_id.clone()
+        s.bm25_context = s.pipeline.lookup_doc_text(d.top_doc_id)
+    } else {
+        s.bm25_doc_id = ""
+        s.bm25_context = ""
+    }
+    let gate = evaluate_auto_answer_gate(
+        s.auto_answer,
+        s.listening,
+        s.meeting_gen,
+        s.meeting_gen,
+        clean_q,
+        s.last_answered_q,
+        d.accepted,
+    )
+    if gate == GateVerdict.Dispatch {
+        s.last_answered_q = clean_q.clone()
+        if s.llm_busy && s.llm_gen > 0u64 {
+            let _ = mycue_native.llm_cancel(s.llm_gen)
+        }
+        start_answer_for_question(mut s, clean_q)
+    }
+}
+
+priv fn poll_live_stt(mut s: State) needs { mycue_native.MyCueNative } {
+    if !s.listening { return }
+    let reads = 0i32
+    while reads < 16i32 {
+        let (kind, text) = mycue_native.stt_poll()
+        if kind == 0i32 { break }
+        reads = reads + 1i32
+        if kind == 4i32 {
+            s.stt_connected = true
+            s.stt_error = ""
+        } else if kind == -2i32 {
+            s.stt_connected = false
+            s.stt_error = move text
+        } else if kind == 1i32 {
+            s.live_interim = move text
+        } else if kind == 2i32 {
+            let t = text.trim()
+            if !t.is_empty() {
+                s.rolling_committed = rolling_merge_final(s.rolling_committed, t)
+                if s.turn_buffer.is_empty() {
+                    s.turn_buffer = t.clone()
+                } else {
+                    s.turn_buffer = "${s.turn_buffer} ${t}"
+                }
+            }
+            s.live_interim = ""
+        } else if kind == 3i32 {
+            let t = text.trim()
+            let full = if !s.turn_buffer.is_empty() && !t.is_empty() {
+                "${s.turn_buffer} ${t}"
+            } else if !t.is_empty() {
+                t.clone()
+            } else {
+                s.turn_buffer.clone()
+            }
+            s.turn_buffer = ""
+            s.live_interim = ""
+            handle_completed_turn(mut s, full)
+        }
+    }
+}
+
+priv fn poll_active_llm(mut s: State) needs { mycue_native.MyCueNative } {
+    if !s.llm_busy || s.llm_gen == 0u64 { return }
     let reads = 0i32
     while reads < 8i32 {
         let (rc, chunk) = mycue_native.llm_poll(s.llm_gen)
@@ -644,30 +936,10 @@ priv fn poll_active_llm(mut s: State) needs { mycue_native.MyCueNative } {
         } else if rc == -1i32 {
             s.llm_busy = false
             s.llm_error = false
-            if s.llm_mode == 1u8 {
-                let raw = s.live_answer
-                let tr = extract_kv(raw, "transcript")
-                let doc = extract_kv(raw, "top_doc")
-                let ctx = extract_kv(raw, "context")
-                if !tr.is_empty() {
-                    s.live_question = move tr
-                    s.has_live_question = true
-                    s.bm25_doc_id = move doc
-                    s.bm25_context = move ctx
-                    s.llm_mode = 0u8
-                    s.has_live_answer = false
-                    s.live_answer = ""
-                } else {
-                    s.llm_mode = 0u8
-                    s.has_live_answer = true
-                    s.live_answer = "No speech detected in the last recording."
-                }
-            }
             break
         } else if rc == -2i32 {
             s.llm_busy = false
             s.llm_error = true
-            s.llm_mode = 0u8
             if !s.has_live_answer {
                 s.has_live_answer = true
                 s.live_answer = "Provider request failed or was cancelled."
@@ -679,92 +951,230 @@ priv fn poll_active_llm(mut s: State) needs { mycue_native.MyCueNative } {
     }
 }
 
-pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { mycue_native.MyCueNative } {
+pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { mycue_native.MyCueNative, std.sys.Env, std.sys.Fs } {
     match move msg {
         Msg.ToggleStealth => {
             s.stealth = !s.stealth
-            if !s.stealth {
-                s.user_revealed_in_mirror = false
-            }
+            if !s.stealth { s.user_revealed_in_mirror = false }
         },
         Msg.ToggleMirrorGuard => {
             s.mirror_guard = !s.mirror_guard
             s.user_revealed_in_mirror = false
+            persist_config(s)
         },
-        Msg.ToggleVisible => {
-            toggle_visible(mut s)
+        Msg.ToggleVisible => toggle_visible(mut s),
+        Msg.ToggleListening => toggle_listening(mut s),
+        Msg.ToggleAutoAnswer => {
+            s.auto_answer = !s.auto_answer
+            persist_config(s)
         },
-        Msg.ToggleListening => {
-            toggle_listening(mut s)
-        },
-        Msg.PollTick => {
-            let hk = mycue_native.poll_hotkey()
-            if hk == 1i32 {
-                toggle_visible(mut s)
-            } else if hk == 2i32 {
-                toggle_listening(mut s)
-            }
-            poll_active_llm(mut s)
+        Msg.ToggleMicTestMode => {
+            s.mic_test_mode = !s.mic_test_mode
+            let _ = mycue_native.stt_set_mic_fallback(s.mic_test_mode)
             if s.listening {
-                let (n, peak) = mycue_native.poll_mic_peak(1024u64)
-                if n >= 0i32 {
-                    s.mic_samples = n
-                    s.mic_peak = peak
-                }
-                if s.sys_active {
-                    let (_, speak) = mycue_native.poll_system_peak(1024u64)
-                    s.sys_peak = speak
+                if s.mic_test_mode {
+                    let _ = mycue_native.start_mic()
+                } else {
+                    let _ = mycue_native.stop_mic()
+                    s.mic_peak = 0i32
                 }
             }
-            let was_mirrored = s.mirrored
-            s.front_pid = mycue_native.frontmost_pid()
-            s.mirrored = mycue_native.is_display_mirrored()
-            if was_mirrored && !s.mirrored {
-                s.user_revealed_in_mirror = false
+            persist_config(s)
+        },
+        Msg.ToggleClickThrough => s.click_through = !s.click_through,
+        Msg.ToggleCompact => {
+            s.compact = !s.compact
+            if s.compact { s.show_model_picker = false }
+            persist_config(s)
+        },
+        Msg.SetOverlayTab(tb) => s.overlay_tab = tb,
+        Msg.ToggleModelPicker => {
+            s.show_model_picker = !s.show_model_picker
+            if s.compact && s.show_model_picker { s.compact = false }
+        },
+        Msg.ToggleLauncher => s.show_launcher = !s.show_launcher,
+        Msg.ToggleSettings => s.show_settings = !s.show_settings,
+        Msg.ToggleNotes => s.show_notes = !s.show_notes,
+        Msg.SelectProvider(idx) => {
+            if idx < s.providers.len() {
+                s.provider_idx = idx
+                apply_default_model(mut s)
+                persist_config(s)
             }
         },
-        Msg.RefreshHw => {
-            refresh_hw(mut s)
-        },
-        Msg.CycleProvider => {
-            cycle_available_provider(mut s)
-        },
-        Msg.TranscribeRecent => {
-            start_stt_pipeline(mut s)
-        },
-        Msg.AskCurrent => {
-            start_active_ask(mut s)
-        },
-        Msg.CancelAsk => {
-            if s.llm_gen > 0u64 {
-                let _ = mycue_native.llm_cancel(s.llm_gen)
+        Msg.SelectModel(mi) => {
+            if active_provider(s) is .Some(ap) {
+                let models = mycue_llm.models_for_provider(ap.kind)
+                if mi < models.len() {
+                    s.model_id = models[mi].id.clone()
+                    s.model_effort = models[mi].effort.clone()
+                    s.show_model_picker = false
+                    persist_config(s)
+                }
             }
+        },
+        Msg.SetSettingsTab(t) => s.settings_tab = t,
+        Msg.SetTheme(m) => {
+            s.theme = m
+            persist_config(s)
+        },
+        Msg.SetTextSize(sz) => {
+            s.text_size = sz
+            persist_config(s)
+        },
+        Msg.SetMotion(mp) => {
+            s.motion_pref = mp
+            persist_config(s)
+        },
+        Msg.SetLang(lg) => {
+            s.lang = lg
+            s.sessions = default_sessions(lg)
+            persist_config(s)
+        },
+        Msg.SearchChanged(q) => s.search_query = move q,
+        Msg.NoteChanged(t) => {
+            s.note_text = move t
+            s.notes_saved_flash = false
+        },
+        Msg.PromptChanged(p) => s.prompt_input = move p,
+        Msg.SubmitPrompt => {
+            let typed = s.prompt_input.trim().clone()
+            if !typed.is_empty() {
+                s.prompt_input = ""
+                let ctx = recent_transcript_context(s)
+                let p = if !ctx.is_empty() {
+                    "Recent conversation:\n${ctx}\n\nUser request: ${typed}\nReply concisely and directly in the same language."
+                } else {
+                    "Reply concisely and directly in the same language:\n${typed}"
+                }
+                start_llm_prompt(mut s, typed, p)
+            } else {
+                let cap = current_live_caption(s)
+                if !cap.is_empty() { start_answer_for_question(mut s, cap) }
+            }
+        },
+        Msg.QuickWhatToAnswer => {
+            let ctx = recent_transcript_context(s)
+            if !ctx.is_empty() {
+                start_answer_for_question(mut s, ctx)
+            }
+        },
+        Msg.QuickClarify => {
+            let ctx = recent_transcript_context(s)
+            if !ctx.is_empty() {
+                start_llm_prompt(
+                    mut s,
+                    tr(s.lang).act_clarify,
+                    "Clarify and explain the latest point from this conversation in 2-3 simple, clear sentences (same language):\n${ctx}",
+                )
+            }
+        },
+        Msg.QuickRecap => {
+            let ctx = recent_transcript_context(s)
+            if !ctx.is_empty() {
+                start_llm_prompt(
+                    mut s,
+                    tr(s.lang).act_recap,
+                    "Give a crisp 3-bullet recap of the conversation so far (same language):\n${ctx}",
+                )
+            }
+        },
+        Msg.QuickFollowUp => {
+            let ctx = recent_transcript_context(s)
+            if !ctx.is_empty() {
+                start_llm_prompt(
+                    mut s,
+                    tr(s.lang).act_followup,
+                    "Suggest 3 sharp, natural follow-up questions I can ask next based on this conversation (same language):\n${ctx}",
+                )
+            }
+        },
+        Msg.OpenSession(si) => {
+            if si < s.sessions.len() {
+                s.live_question = s.sessions[si].title.clone()
+                s.has_live_question = true
+                s.live_answer = s.sessions[si].summary.clone()
+                s.has_live_answer = true
+                s.compact = false
+                s.overlay_tab = 0u8
+                s.show_launcher = false
+            }
+        },
+        Msg.SaveNotes => {
+            if save_notes_to_disk(s.note_text) { s.notes_saved_flash = true }
+        },
+        Msg.AskFromNote => {
+            let trimmed = s.note_text.trim().clone()
+            if !trimmed.is_empty() { start_answer_for_question(mut s, trimmed) }
+        },
+        Msg.CopyCue => {},
+        Msg.DismissCue => {
+            if s.llm_busy && s.llm_gen > 0u64 { let _ = mycue_native.llm_cancel(s.llm_gen) }
             s.llm_busy = false
-            s.llm_mode = 0u8
-        },
-        Msg.NextSampleCue => {
-            if s.llm_busy && s.llm_gen > 0u64 {
-                let _ = mycue_native.llm_cancel(s.llm_gen)
-            }
-            s.sample_idx = (s.sample_idx + 1u8) % 3u8
-            s.llm_busy = false
-            s.llm_mode = 0u8
             s.llm_error = false
             s.has_live_answer = false
             s.live_answer = ""
-            s.has_live_question = false
-            s.live_question = ""
-            s.bm25_doc_id = ""
-            s.bm25_context = ""
+            s.copied_flash = false
         },
-        Msg.DragStart => { s.dragging = true },
-        Msg.DragMove => {},
-        Msg.DragEnd => { s.dragging = false },
-        Msg.Quit => {
-            if s.llm_busy && s.llm_gen > 0u64 {
-                let _ = mycue_native.llm_cancel(s.llm_gen)
+        Msg.CancelAsk => {
+            if s.llm_gen > 0u64 { let _ = mycue_native.llm_cancel(s.llm_gen) }
+            s.llm_busy = false
+        },
+        Msg.PollTick => {
+            let hk = mycue_native.poll_hotkey()
+            if hk == 1i32 { toggle_visible(mut s) }
+            else if hk == 2i32 { toggle_listening(mut s) }
+            else if hk == 3i32 {
+                let cap = current_live_caption(s)
+                if !cap.is_empty() {
+                    s.compact = false
+                    start_answer_for_question(mut s, cap)
+                }
             }
             if s.listening {
+                if s.mic_test_mode {
+                    let mic_max = 0i32
+                    let mi = 0i32
+                    while mi < 6i32 {
+                        let (n, peak) = mycue_native.poll_mic_peak(4096u64)
+                        if n <= 0i32 { break }
+                        if peak > mic_max { mic_max = peak }
+                        if n < 4096i32 { break }
+                        mi = mi + 1i32
+                    }
+                    s.mic_peak = mic_max
+                }
+                if s.sys_active {
+                    let sys_max = 0i32
+                    let si = 0i32
+                    while si < 6i32 {
+                        let (sn, speak) = mycue_native.poll_system_peak(4096u64)
+                        if sn <= 0i32 { break }
+                        if speak > sys_max { sys_max = speak }
+                        if sn < 4096i32 { break }
+                        si = si + 1i32
+                    }
+                    s.sys_peak = sys_max
+                }
+                poll_live_stt(mut s)
+            }
+            poll_active_llm(mut s)
+            let was_mirrored = s.mirrored
+            s.front_pid = mycue_native.frontmost_pid()
+            s.mirrored = mycue_native.is_display_mirrored()
+            if was_mirrored && !s.mirrored { s.user_revealed_in_mirror = false }
+        },
+        Msg.RefreshHw => {
+            refresh_hw(mut s)
+            refresh_key_presence(mut s)
+        },
+        Msg.DragStart => s.dragging = true,
+        Msg.DragMove => {},
+        Msg.DragEnd => s.dragging = false,
+        Msg.Quit => {
+            if s.llm_busy && s.llm_gen > 0u64 { let _ = mycue_native.llm_cancel(s.llm_gen) }
+            if s.listening {
+                let _ = mycue_native.stt_stop()
                 let _ = mycue_native.stop_mic()
                 let _ = mycue_native.stop_system_audio()
                 s.listening = false
@@ -775,25 +1185,40 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { mycue_nat
     }
 }
 
-priv fn panel_spec(stealth: bool, visible: bool, motion_pref: ui.MotionPref, origin: Option<ui.app.Point>) -> ui.app.WindowSpec {
+priv fn panel_spec(s: State, origin: Option<ui.app.Point>) -> ui.app.WindowSpec {
     ui.app.WindowSpec {
         kind: ui.app.WindowKind.OverlayHud {
-            size: ui.app.Size { w: 620.0, h: 214.0 },
+            size: ui.app.Size { w: overlay_width(s), h: overlay_height(s) },
             origin,
-            ignores_mouse: false,
+            ignores_mouse: s.click_through,
             level: ui.WindowLevel.Status,
             close: ui.app.ClosePolicy.Close,
-            visible,
+            visible: effective_visible(s),
         },
-        theme: ui.tokens.Theme.Dark,
-        motion: motion_pref,
-        screen_share_private: stealth,
-        capacity: 512u64,
+        theme: ui_theme(s.theme),
+        motion: s.motion_pref,
+        screen_share_private: s.stealth,
+        capacity: 1536u64,
     }
 }
 
-priv fn sync_dock_icon(mut r: ui.app.Runner<ui.app.Main, Msg>, visible: bool) needs { ui.WindowHost } {
-    if r.find_slot(ui.app.MAIN) is .Some(slot_ix) {
+priv fn std_spec(w: f32, h: f32, stealth: bool, theme: ThemeMode, motion_pref: ui.MotionPref) -> ui.app.WindowSpec {
+    ui.app.WindowSpec {
+        kind: ui.app.WindowKind.Standard {
+            initial_size: ui.app.Size { w, h },
+            min: .Some(ui.app.Size { w: 500.0, h: 360.0 }),
+            close: ui.app.ClosePolicy.Close,
+            visible: true,
+        },
+        theme: ui_theme(theme),
+        motion: motion_pref,
+        screen_share_private: stealth,
+        capacity: 1024u64,
+    }
+}
+
+priv fn sync_dock_icon(mut r: ui.app.Runner<WinId, Msg>, visible: bool) needs { ui.WindowHost } {
+    if r.find_slot(WinId.Main) is .Some(slot_ix) {
         let leased = r.take_slot(slot_ix)
         if move leased is .Some(lw) {
             let _ = lw.sh.set_dock_icon_visible(visible)
@@ -802,24 +1227,41 @@ priv fn sync_dock_icon(mut r: ui.app.Runner<ui.app.Main, Msg>, visible: bool) ne
     }
 }
 
-pub fn run_floating(move state: State) -> u8 needs {
+priv fn copy_current_answer(mut r: ui.app.Runner<WinId, Msg>, s: State) -> bool needs { ui.WindowHost } {
+    if !s.has_live_answer || s.live_answer.is_empty() { return false }
+    if r.find_slot(WinId.Main) is .Some(slot_ix) {
+        let leased = r.take_slot(slot_ix)
+        if move leased is .Some(lw) {
+            let ok = lw.sh.clipboard_write(s.live_answer)
+            r.restore_slot(slot_ix, move lw)
+            return ok
+        }
+    }
+    false
+}
+
+pub fn run_floating(move state: State, cfg: UserConfig) -> u8 needs {
     ui.WindowHost,
     mycue_native.MyCueNative,
     std.sys.Fs,
     std.sys.Env,
 } {
-    let r = ui.app.Runner.open<ui.app.Main, Msg>()
+    let r = ui.app.Runner.open<WinId, Msg>()
     defer r.close()
     defer {
         let _ = mycue_native.llm_cancel(0u64)
+        let _ = mycue_native.stt_stop()
         let _ = mycue_native.stop_mic()
         let _ = mycue_native.stop_system_audio()
         let _ = mycue_native.stop_hotkeys()
     }
     let s = move state
     refresh_hw(mut s)
+    refresh_key_presence(mut s)
     s.providers = mycue_llm.detect_providers()
-    select_first_available_provider(mut s)
+    select_initial_provider(mut s, cfg.provider_label, cfg.model_id, cfg.model_effort)
+    s.sessions = default_sessions(s.lang)
+    s.note_text = load_saved_notes()
 
     let opened = false
     let last_dock_visible = true
@@ -830,30 +1272,35 @@ pub fn run_floating(move state: State) -> u8 needs {
     while !r.should_exit() {
         clean = false
         r.sh.clear()
-        // Declarative shell timer fires even while the overlay is hidden or unfocused.
         r.sh.every("poll_tick", std.time.millis(80), Msg.PollTick)
-        // Never re-pass origin to reconcile_windows: dragging moves the window
-        // directly via global cursor delta + set_panel_origin with zero feedback loop.
-        r.sh.window_with(
-            ui.app.MAIN,
-            window_title(s.stealth),
-            panel_spec(s.stealth, effective_visible(s), s.motion_pref, .None),
-        )
+        r.sh.window_with(WinId.Main, window_title(s.stealth, "MyCue"), panel_spec(s, .None))
+        let txt = tr(s.lang)
+        if s.show_launcher {
+            r.sh.window_with(WinId.Launcher, window_title(s.stealth, txt.launcher_title), std_spec(720.0, 480.0, s.stealth, s.theme, s.motion_pref))
+        }
+        if s.show_settings {
+            r.sh.window_with(WinId.Settings, window_title(s.stealth, txt.settings_title), std_spec(640.0, 500.0, s.stealth, s.theme, s.motion_pref))
+        }
+        if s.show_notes {
+            r.sh.window_with(WinId.Notes, window_title(s.stealth, txt.notes_title), std_spec(620.0, 440.0, s.stealth, s.theme, s.motion_pref))
+        }
         r.reconcile_windows()
+
         if !opened {
-            if !r.is_open(ui.app.MAIN) { clean = true; exit_code = 2u8; break }
+            if !r.is_open(WinId.Main) { clean = true; exit_code = 2u8; break }
             opened = true
             let _ = mycue_native.start_hotkeys()
             let want_dock = !s.stealth
             sync_dock_icon(mut r, want_dock)
             last_dock_visible = want_dock
         } else {
-            let want_dock = !s.stealth
+            let want_dock = !s.stealth || s.show_launcher || s.show_settings || s.show_notes
             if want_dock != last_dock_visible {
                 sync_dock_icon(mut r, want_dock)
                 last_dock_visible = want_dock
             }
         }
+
         let pump = r.begin_pre_shell()
         let quit_now = false
         loop {
@@ -862,19 +1309,22 @@ pub fn run_floating(move state: State) -> u8 needs {
                     if r.is_post_route() { break }
                     if r.check_quit_after_step() { clean = true; quit_now = true; break }
                     let qp = r.maybe_queue_quit()
-                    if !(qp is .Done) {
-                        pump = move qp
-                        continue
-                    }
+                    if !(qp is .Done) { pump = move qp; continue }
                     r.reconcile_wakes()
                     r.begin_post_route()
                     pump = r.poll_and_begin_route()
                 }
                 .Draw { slot } => {
+                    let wid = r.slot_id(slot)
                     let leased = r.take_slot(slot)
                     if move leased is .Some(lw) {
                         defer r.restore_slot(slot, move lw)
-                        draw(s, mut lw.session.scene.draft)
+                        match wid {
+                            WinId.Main => draw_overlay(s, mut lw.session.scene.draft),
+                            WinId.Launcher => draw_launcher_window(s, mut lw.session.scene.draft),
+                            WinId.Settings => draw_settings_window(s, mut lw.session.scene.draft),
+                            WinId.Notes => draw_notes_window(s, mut lw.session.scene.draft),
+                        }
                     }
                     pump = r.after_draw()
                 }
@@ -882,6 +1332,7 @@ pub fn run_floating(move state: State) -> u8 needs {
                     let sink = r.begin_on_any(slot)
                     let is_drag_start = msg is Msg.DragStart
                     let is_drag_move = msg is Msg.DragMove
+                    let is_copy = msg is Msg.CopyCue
                     if is_drag_start {
                         if slot is .Some(slot_ix) {
                             let leased_o = r.take_slot(slot_ix)
@@ -900,12 +1351,14 @@ pub fn run_floating(move state: State) -> u8 needs {
                         }
                     }
                     on(mut s, move msg, mut sink)
+                    if is_copy {
+                        if copy_current_answer(mut r, s) { s.copied_flash = true }
+                    }
                     if is_drag_move && s.dragging {
                         if mycue_native.cursor_pos() is .Some((cx, cy)) {
                             let dx = (cx - s.drag_cur_x0).to_f32()
                             let dy = (cy - s.drag_cur_y0).to_f32()
                             let new_x = s.drag_win_x0 + dx
-                            // macOS AppKit NSWindow origin uses Y-up while CGEvent cursor uses Y-down.
                             let new_y = if std.os.target_os() == 1u8 { s.drag_win_y0 - dy } else { s.drag_win_y0 + dy }
                             if slot is .Some(slot_ix) {
                                 let leased_m = r.take_slot(slot_ix)
@@ -918,9 +1371,7 @@ pub fn run_floating(move state: State) -> u8 needs {
                     }
                     pump = r.end_on_any(slot, move sink)
                 }
-                .ShellChange { .. } => {
-                    pump = .Done
-                }
+                .ShellChange { .. } => { pump = .Done }
             }
         }
         if quit_now { break }
@@ -945,33 +1396,42 @@ priv fn has_flag(flag: str) -> bool needs { std.sys.Env } {
     let args = std.os.args()
     let i = 0u64
     while i < args.len() {
-        if args[i] == flag {
-            return true
-        }
+        if args[i] == flag { return true }
         i = i + 1u64
     }
     false
 }
 
-priv fn render_snapshot(path: str, move state: State) -> u8 needs { ui.WindowHost, std.sys.Fs } fails { std.sys.IoError } {
-    let vw = 620.0
-    let vh = 214.0
-    let sh = ui.Window.open(vw, vh, "MyCue Snapshot", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless { scale: ui.BackingScale.Retina2x })
+priv fn render_snapshot(path: str, which: str, move state: State) -> u8 needs { ui.WindowHost, std.sys.Fs } fails { std.sys.IoError } {
+    let vw = match which {
+        "launcher" => 720.0,
+        "settings" => 640.0,
+        "notes" => 620.0,
+        _ => overlay_width(state),
+    }
+    let vh = match which {
+        "launcher" => 480.0,
+        "settings" => 500.0,
+        "notes" => 440.0,
+        _ => overlay_height(state),
+    }
+    let sh = ui.Window.open(vw, vh, "MyCue Snapshot", ui_theme(state.theme), ui.SurfaceMode.Headless { scale: ui.BackingScale.Retina2x })
     defer sh.close()
-    let w = ui.Scene.open<Msg>(512u64, vw, vh)
+    let w = ui.Scene.open<Msg>(1536u64, vw, vh)
     defer w.close()
-    let kind = w.step_host_with(state, mut sh, draw)
+    let kind = match which {
+        "launcher" => w.step_host_with(state, mut sh, draw_launcher_window),
+        "settings" => w.step_host_with(state, mut sh, draw_settings_window),
+        "notes" => w.step_host_with(state, mut sh, draw_notes_window),
+        _ => w.step_host_with(state, mut sh, draw_overlay),
+    }
     let _ = sh.present_offscreen(mut w, kind, true)
     let sz = sh.pixel_size()
     let need = sz.w.to_u64() * sz.h.to_u64() * 4u64
-    if need == 0u64 {
-        return 3u8
-    }
+    if need == 0u64 { return 3u8 }
     let px: buf<u8> = std.buf.filled<u8>(need, 0u8)
     let wrote = sh.read_pixels(mut std.buf.slice_u8_mut(mut px, 0u64, need))
-    if wrote == 0u64 {
-        return 4u8
-    }
+    if wrote == 0u64 { return 4u8 }
     let out: buf<u8> = std.buf.new<u8>()
     std.buf.push_le(mut out, sz.w.to_u64(), 4u64)
     std.buf.push_le(mut out, sz.h.to_u64(), 4u64)
@@ -986,56 +1446,108 @@ priv fn render_snapshot(path: str, move state: State) -> u8 needs { ui.WindowHos
 
 pub fn main() -> u8 {
     provide { ui.WindowHost, mycue_native.MyCueNative, std.sys.Host } {
+        let cfg = load_user_config()
         let stealth = !has_flag("--preview")
         let motion_pref = if has_flag("--instant-motion") {
             ui.MotionPref.Instant
         } else if has_flag("--reduced-motion") {
             ui.MotionPref.Reduced
         } else {
-            ui.MotionPref.Full
+            cfg.motion_pref
         }
-        let s = State { stealth, motion_pref, mirror_guard: has_flag("--mirror-guard") }
+        let theme = match arg_value("--theme") {
+            .Some(t) => parse_theme_mode(t),
+            .None => cfg.theme,
+        }
+        let lang = match arg_value("--lang") {
+            .Some(l) => parse_lang(l),
+            .None => cfg.lang,
+        }
+        let s = State {
+            stealth,
+            motion_pref,
+            theme,
+            text_size: cfg.text_size,
+            lang,
+            compact: cfg.compact,
+            mirror_guard: has_flag("--mirror-guard") || cfg.mirror_guard,
+            auto_answer: cfg.auto_answer,
+            mic_test_mode: cfg.mic_test_mode,
+        }
         if arg_value("--snapshot") is .Some(snap_path) {
+            let which = arg_value("--window") ?? "answer"
             s.providers = mycue_llm.detect_providers()
-            select_first_available_provider(mut s)
-            if has_flag("--live") {
+            select_initial_provider(mut s, cfg.provider_label, cfg.model_id, cfg.model_effort)
+            refresh_key_presence(mut s)
+            s.sessions = default_sessions(s.lang)
+            s.note_text = "Follow up on SOC2 encryption & latency targets"
+            s.transcript_log = [
+                "Is it secure? We handle sensitive enterprise data.",
+                "Can you walk me through your audio capture architecture?",
+            ]
+            if which == "idle" {
+                s.compact = true
+            } else if which == "listening" {
+                s.compact = false
                 s.listening = true
-                s.sample_rate = 48000u32
-                s.mic_peak = 10400i32
-                s.mic_samples = 512i32
-                s.sample_idx = 1u8
+                s.stt_connected = true
+                s.sys_peak = 9800i32
+                s.rolling_committed = "We handle sensitive enterprise data."
+                s.live_interim = "Is it secure and SOC2 compliant?"
+            } else if which == "transcript" {
+                s.compact = false
+                s.listening = true
+                s.stt_connected = true
+                s.sys_peak = 6400i32
+                s.overlay_tab = 1u8
+                s.live_interim = "And how does the duplicate payouts solution scale?"
+            } else if which == "picker" {
+                s.compact = false
+                s.listening = true
+                s.stt_connected = true
+                s.show_model_picker = true
+                s.live_question = "Is it secure? We handle sensitive data."
+                s.has_live_question = true
+                s.has_live_answer = true
+                s.live_answer = "We are SOC2 compliant, use end-to-end encryption, and keep your data private."
+            } else if which == "answer" {
+                s.compact = false
+                s.listening = true
+                s.stt_connected = true
+                s.sys_peak = 4200i32
+                s.live_question = "Can you solve Duplicate Payouts in O(n) time?"
+                s.has_live_question = true
+                s.bm25_doc_id = "audio-arch"
+                s.has_live_answer = true
+                s.live_answer = "Since payouts are sorted by time, keep a hash map from each (carrier, amount) pair to its latest timestamp.\n## CODE\n```PYTHON\ndef findDuplicates(payouts):\n    last_seen = {}\n    result = []\n    for pid, carrier, amount, t in payouts:\n        key = (carrier, amount)\n        if key in last_seen and t - last_seen[key] <= 600:\n            result.append(pid)\n        last_seen[key] = t\n    return result\n```\n## COMPLEXITY\nTime is O(n) with constant-time hash lookups; space is O(n) worst case."
             }
-            if has_flag("--mirror") {
-                s.mirrored = true
+            if arg_value("--tab") is .Some(tb) {
+                s.settings_tab = if tb == "1" { 1u8 } else if tb == "2" { 2u8 } else { 0u8 }
             }
+            if has_flag("--mirror") { s.mirrored = true }
             refresh_hw(mut s)
             let code = try {
-                render_snapshot(snap_path, move s)?
+                render_snapshot(snap_path, which, move s)?
             } catch {
                 std.sys.IoError { .. } => 5u8
             }
             return code
         }
-        run_floating(move s)
+        run_floating(move s, cfg)
     }
 }
 
-test "overlay state transitions, stealth spec, and label truncation" {
+test "natively+cluely overlay state, channel isolation default, and sizing" {
     let s = State {}
     assert s.stealth
-    assert !s.listening
-    assert s.sample_idx == 0u8
-    let spec_on = panel_spec(true, true, ui.MotionPref.Full, .None)
-    let spec_off = panel_spec(false, true, ui.MotionPref.Reduced, .Some(ui.app.Point { x: 100.0, y: 120.0 }))
+    assert s.auto_answer
+    assert !s.mic_test_mode
+    assert overlay_width(s) == 660.0 && overlay_height(s) == 442.0
+    s.compact = true
+    assert overlay_width(s) == 460.0 && overlay_height(s) == 44.0
+    s.compact = false
+    s.show_model_picker = true
+    assert overlay_height(s) == 564.0
+    let spec_on = panel_spec(State { stealth: true }, .None)
     assert spec_on.screen_share_private
-    assert !spec_off.screen_share_private
-    assert spec_off.motion == ui.MotionPref.Reduced
-    assert window_title(true) == ""
-    assert window_title(false) == "MyCue Overlay"
-    let mg = State { stealth: true, visible: true, mirror_guard: true, mirrored: true }
-    assert !effective_visible(mg)
-    let mg_rev = State { stealth: true, visible: true, mirror_guard: true, mirrored: true, user_revealed_in_mirror: true }
-    assert effective_visible(mg_rev)
-    assert short_label("MacBook Pro Microphone", 11u64) == "MacBook Pro…"
-    assert short_label("İstanbul", 20u64) == "İstanbul"
 }

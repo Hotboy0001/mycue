@@ -222,7 +222,7 @@ pub fn main() -> u8 {
                     let d = pipe.process_final("interviewer", transcript, 10_000i64)
                     let ctx = pipe.lookup_doc_text(d.top_doc_id)
                     let _ = try {
-                        std.sys.Stdio.write_out("stt_ms=${stt_ms} transcript=${transcript}\naccepted=${d.accepted} reason=${d.reason} top_doc=${d.top_doc_id} score=${d.top_doc_score} pipe_us=${d.elapsed_us}\ncontext=${ctx}\n")?
+                        std.sys.Stdio.write_out("stt_ms=${stt_ms}\ntranscript=${transcript}\naccepted=${d.accepted} reason=${d.reason} top_doc=${d.top_doc_id} score=${d.top_doc_score} pipe_us=${d.elapsed_us}\ncontext=${ctx}\n")?
                     } catch { _ => {} }
                     return 0u8
                 },

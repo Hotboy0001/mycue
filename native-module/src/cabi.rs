@@ -19,8 +19,14 @@ use crate::front_windows::get_frontmost_app_pid;
 use crate::microphone::{default_input_device_name, list_input_devices, MicrophoneStream};
 use crate::speaker::{list_output_devices, SpeakerInput};
 
-const ABI_VERSION: u32 = 4;
+const ABI_VERSION: u32 = 8;
 const MAX_RECENT_PCM_SAMPLES: usize = 48_000 * 12;
+static SYS_SPEECH_HOLD_TICKS: AtomicI32 = AtomicI32::new(0);
+static MIC_STT_FALLBACK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn should_route_mic_to_stt(mic_fallback_enabled: bool, sys_hold_ticks: i32) -> bool {
+    mic_fallback_enabled && sys_hold_ticks <= 0
+}
 
 struct RecentPcm {
     sample_rate: u32,
@@ -30,6 +36,13 @@ struct RecentPcm {
 static MIC_RECENT_PCM: Lazy<Mutex<RecentPcm>> = Lazy::new(|| {
     Mutex::new(RecentPcm {
         sample_rate: 16_000,
+        samples: std::collections::VecDeque::new(),
+    })
+});
+
+static SYS_RECENT_PCM: Lazy<Mutex<RecentPcm>> = Lazy::new(|| {
+    Mutex::new(RecentPcm {
+        sample_rate: 48_000,
         samples: std::collections::VecDeque::new(),
     })
 });
@@ -61,6 +74,7 @@ struct MacHotkeys {
     handler_ref: usize,
     hk1: usize,
     hk2: usize,
+    hk3: usize,
 }
 #[cfg(target_os = "macos")]
 static MAC_HOTKEYS: Lazy<Mutex<Option<MacHotkeys>>> = Lazy::new(|| Mutex::new(None));
@@ -172,7 +186,7 @@ pub extern "C" fn mycue_audio_start_mic() -> i32 {
 
         match ready_rx.recv() {
             Ok(Some((consumer, sample_rate))) => {
-                if let Ok(mut rec) = MIC_RECENT_PCM.lock() {
+                if let Ok(mut rec) = SYS_RECENT_PCM.lock() {
                     rec.sample_rate = sample_rate.max(8_000);
                     rec.samples.clear();
                 }
@@ -262,6 +276,13 @@ pub unsafe extern "C" fn mycue_audio_read_pcm_i16(buf: *mut i16, max_samples: us
             }
         }
         if !batch.is_empty() {
+            if should_route_mic_to_stt(
+                MIC_STT_FALLBACK.load(Ordering::Relaxed),
+                SYS_SPEECH_HOLD_TICKS.load(Ordering::Relaxed),
+            ) {
+                let down = resample_linear_i16(&batch, sample_rate.max(8_000), 16_000);
+                crate::deepgram_ws::push_pcm_16k(&down);
+            }
             if let Ok(mut rec) = MIC_RECENT_PCM.lock() {
                 rec.sample_rate = sample_rate.max(8_000);
                 rec.samples.extend(batch);
@@ -385,7 +406,7 @@ pub extern "C" fn mycue_audio_start_system() -> i32 {
 
         match ready_rx.recv() {
             Ok(Some((consumer, sample_rate))) => {
-                if let Ok(mut rec) = MIC_RECENT_PCM.lock() {
+                if let Ok(mut rec) = SYS_RECENT_PCM.lock() {
                     rec.sample_rate = sample_rate.max(8_000);
                     rec.samples.clear();
                 }
@@ -459,15 +480,42 @@ pub unsafe extern "C" fn mycue_audio_read_system_pcm_i16(buf: *mut i16, max_samp
             None => return 0,
         };
         let limit = max_samples.min(i32::MAX as usize);
+        let sample_rate = active.sample_rate;
         let mut written = 0usize;
+        let mut batch = Vec::with_capacity(limit.min(4096));
         while written < limit {
             match active.consumer.try_pop() {
                 Some(sample) => {
                     let clamped = sample.clamp(-1.0, 1.0);
-                    *buf.add(written) = (clamped * 32767.0) as i16;
+                    let pcm = (clamped * 32767.0) as i16;
+                    *buf.add(written) = pcm;
+                    batch.push(pcm);
                     written += 1;
                 }
                 None => break,
+            }
+        }
+        if !batch.is_empty() {
+            let rms = pcm_rms(&batch);
+            if rms >= 60.0 {
+                SYS_SPEECH_HOLD_TICKS.store(25, Ordering::Relaxed);
+            } else {
+                let prev = SYS_SPEECH_HOLD_TICKS.load(Ordering::Relaxed);
+                if prev > 0 {
+                    SYS_SPEECH_HOLD_TICKS.store(prev - 1, Ordering::Relaxed);
+                }
+            }
+            // Always stream continuous system audio (including real silence tail so
+            // Deepgram endpointing=300ms and UtteranceEnd=1000ms fire promptly).
+            let down = resample_linear_i16(&batch, sample_rate.max(8_000), 16_000);
+            crate::deepgram_ws::push_pcm_16k(&down);
+            if let Ok(mut rec) = SYS_RECENT_PCM.lock() {
+                rec.sample_rate = sample_rate.max(8_000);
+                rec.samples.extend(batch);
+                if rec.samples.len() > MAX_RECENT_PCM_SAMPLES {
+                    let drop_n = rec.samples.len() - MAX_RECENT_PCM_SAMPLES;
+                    rec.samples.drain(..drop_n);
+                }
             }
         }
         written as i32
@@ -571,7 +619,7 @@ pub extern "C" fn mycue_hotkey_start() -> i32 {
                 if std::env::var_os("MYCUE_DEBUG_HOTKEY").is_some() {
                     eprintln!("[mycue-hotkey] fired rc={} sig={:#x} id={}", rc, hkid.signature, hkid.id);
                 }
-                if rc == 0 && hkid.signature == HOTKEY_SIG && (hkid.id == 1 || hkid.id == 2) {
+                if rc == 0 && hkid.signature == HOTKEY_SIG && (hkid.id == 1 || hkid.id == 2 || hkid.id == 3) {
                     HOTKEY_PENDING.store(hkid.id as i32, Ordering::SeqCst);
                 }
                 0
@@ -603,8 +651,10 @@ pub extern "C" fn mycue_hotkey_start() -> i32 {
                     if dbg { eprintln!("[mycue-hotkey] InstallEventHandler failed: {}", ih_rc); }
                     return -1;
                 }
+                const K_VK_RETURN: u32 = 36;
                 let mut hk1: *mut c_void = ptr::null_mut();
                 let mut hk2: *mut c_void = ptr::null_mut();
+                let mut hk3: *mut c_void = ptr::null_mut();
                 let r1 = RegisterEventHotKey(
                     K_VK_ANSI_H,
                     CMD_KEY | SHIFT_KEY,
@@ -621,15 +671,24 @@ pub extern "C" fn mycue_hotkey_start() -> i32 {
                     0,
                     &mut hk2,
                 );
+                let r3 = RegisterEventHotKey(
+                    K_VK_RETURN,
+                    CMD_KEY | SHIFT_KEY,
+                    EventHotKeyID { signature: HOTKEY_SIG, id: 3 },
+                    target,
+                    0,
+                    &mut hk3,
+                );
                 if dbg {
-                    eprintln!("[mycue-hotkey] registered ih={} r1={} (hk1={}) r2={} (hk2={})", ih_rc, r1, !hk1.is_null(), r2, !hk2.is_null());
+                    eprintln!("[mycue-hotkey] registered ih={} r1={} (hk1={}) r2={} (hk2={}) r3={} (hk3={})", ih_rc, r1, !hk1.is_null(), r2, !hk2.is_null(), r3, !hk3.is_null());
                 }
                 *guard = Some(MacHotkeys {
                     handler_ref: handler_ref as usize,
                     hk1: hk1 as usize,
                     hk2: hk2 as usize,
+                    hk3: hk3 as usize,
                 });
-                if !hk1.is_null() || !hk2.is_null() { 0 } else { -1 }
+                if !hk1.is_null() || !hk2.is_null() || !hk3.is_null() { 0 } else { -1 }
             }
         }
         #[cfg(not(target_os = "macos"))]
@@ -661,6 +720,9 @@ pub extern "C" fn mycue_hotkey_stop() -> i32 {
                         if hk.hk2 != 0 {
                             let _ = UnregisterEventHotKey(hk.hk2 as *mut c_void);
                         }
+                        if hk.hk3 != 0 {
+                            let _ = UnregisterEventHotKey(hk.hk3 as *mut c_void);
+                        }
                         if hk.handler_ref != 0 {
                             let _ = RemoveEventHandler(hk.handler_ref as *mut c_void);
                         }
@@ -688,6 +750,100 @@ unsafe fn read_c_str_opt(ptr: *const std::ffi::c_char) -> Option<String> {
     if s.is_empty() { None } else { Some(s) }
 }
 
+fn spawn_llm_with_args(prog: String, args: Vec<String>) -> u64 {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32};
+    use std::sync::Arc;
+
+    // Cancel any previous running request cleanly.
+    let _ = mycue_llm_cancel(0);
+
+    let gen = LLM_GEN.fetch_add(1, Ordering::SeqCst);
+    let buf = Arc::new(Mutex::new(std::collections::VecDeque::<u8>::new()));
+    let done = Arc::new(AtomicI32::new(0));
+    let kill_flag = Arc::new(AtomicBool::new(false));
+    let child_pid = Arc::new(AtomicU32::new(0));
+
+    let mut cmd = Command::new(&prog);
+    cmd.args(&args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(_) => return 0,
+    };
+    child_pid.store(child.id(), Ordering::SeqCst);
+
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let buf_t = buf.clone();
+    let done_t = done.clone();
+    let kill_t = kill_flag.clone();
+    let pid_t = child_pid.clone();
+
+    let _ = thread::Builder::new()
+        .name("mycue-cabi-llm".to_string())
+        .spawn(move || {
+            let mut wrote_any = false;
+            if let Some(mut out) = stdout {
+                let mut tmp = [0u8; 512];
+                loop {
+                    if kill_t.load(Ordering::Relaxed) {
+                        let _ = child.kill();
+                        break;
+                    }
+                    match out.read(&mut tmp) {
+                        Ok(0) => break,
+                        Ok(n) => {
+                            wrote_any = true;
+                            if let Ok(mut q) = buf_t.lock() {
+                                q.extend(&tmp[..n]);
+                            }
+                        }
+                        Err(_) => break,
+                    }
+                }
+            }
+            let ok = if kill_t.load(Ordering::Relaxed) {
+                let _ = child.kill();
+                let _ = child.wait();
+                false
+            } else {
+                child.wait().map(|st| st.success()).unwrap_or(false)
+            };
+            if !ok && !kill_t.load(Ordering::Relaxed) {
+                if let Some(err) = stderr {
+                    let mut eb = Vec::new();
+                    let _ = err.take(1024).read_to_end(&mut eb);
+                    if !eb.is_empty() {
+                        if let Ok(mut q) = buf_t.lock() {
+                            if !wrote_any {
+                                q.extend(eb);
+                            }
+                        }
+                    }
+                }
+            }
+            pid_t.store(0, Ordering::SeqCst);
+            done_t.store(if ok { 1 } else { 2 }, Ordering::SeqCst);
+        });
+
+    if let Ok(mut guard) = ACTIVE_LLM.lock() {
+        *guard = Some(ActiveLlm {
+            gen,
+            buf,
+            done,
+            kill_flag,
+            child_pid,
+        });
+        gen
+    } else {
+        0
+    }
+}
+
 /// Spawns a local AI CLI or `mycue_llm` helper non-interactively (argv only, never a shell)
 /// and streams its stdout chunks into a non-blocking queue polled via `mycue_llm_poll`.
 /// Cancels any previous in-flight run. Returns generation id (> 0) on success, 0 on error.
@@ -702,11 +858,6 @@ pub unsafe extern "C" fn mycue_llm_start(
     arg3: *const std::ffi::c_char,
 ) -> u64 {
     catch_unwind(AssertUnwindSafe(|| {
-        use std::io::Read;
-        use std::process::{Command, Stdio};
-        use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32};
-        use std::sync::Arc;
-
         let prog = match read_c_str_opt(program) {
             Some(p) => p,
             None => return 0,
@@ -717,93 +868,44 @@ pub unsafe extern "C" fn mycue_llm_start(
                 args.push(a);
             }
         }
+        spawn_llm_with_args(prog, args)
+    }))
+    .unwrap_or(0)
+}
 
-        // Cancel any previous running request cleanly.
-        let _ = mycue_llm_cancel(0);
-
-        let gen = LLM_GEN.fetch_add(1, Ordering::SeqCst);
-        let buf = Arc::new(Mutex::new(std::collections::VecDeque::<u8>::new()));
-        let done = Arc::new(AtomicI32::new(0));
-        let kill_flag = Arc::new(AtomicBool::new(false));
-        let child_pid = Arc::new(AtomicU32::new(0));
-
-        let mut cmd = Command::new(&prog);
-        cmd.args(&args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut child = match cmd.spawn() {
-            Ok(c) => c,
-            Err(_) => return 0,
+/// Spawns a local AI CLI or helper with arbitrary argv passed as NUL-delimited UTF-8 bytes
+/// (`packed_len` bytes total, capped at 64 args / 128 KiB). Never invokes a shell.
+///
+/// # Safety
+/// `program` must be a valid NUL-terminated C string; if `packed_len > 0`, `packed_args`
+/// must be valid for reads of `packed_len` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn mycue_llm_start_argv(
+    program: *const std::ffi::c_char,
+    packed_args: *const u8,
+    packed_len: usize,
+) -> u64 {
+    catch_unwind(AssertUnwindSafe(|| {
+        let prog = match read_c_str_opt(program) {
+            Some(p) => p,
+            None => return 0,
         };
-        child_pid.store(child.id(), Ordering::SeqCst);
-
-        let stdout = child.stdout.take();
-        let stderr = child.stderr.take();
-        let buf_t = buf.clone();
-        let done_t = done.clone();
-        let kill_t = kill_flag.clone();
-        let pid_t = child_pid.clone();
-
-        let _ = thread::Builder::new()
-            .name("mycue-cabi-llm".to_string())
-            .spawn(move || {
-                let mut wrote_any = false;
-                if let Some(mut out) = stdout {
-                    let mut tmp = [0u8; 512];
-                    loop {
-                        if kill_t.load(Ordering::Relaxed) {
-                            let _ = child.kill();
-                            break;
-                        }
-                        match out.read(&mut tmp) {
-                            Ok(0) => break,
-                            Ok(n) => {
-                                wrote_any = true;
-                                if let Ok(mut q) = buf_t.lock() {
-                                    q.extend(&tmp[..n]);
-                                }
-                            }
-                            Err(_) => break,
-                        }
-                    }
-                }
-                let ok = if kill_t.load(Ordering::Relaxed) {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    false
-                } else {
-                    child.wait().map(|st| st.success()).unwrap_or(false)
-                };
-                if !ok && !kill_t.load(Ordering::Relaxed) {
-                    if let Some(err) = stderr {
-                        let mut eb = Vec::new();
-                        let _ = err.take(1024).read_to_end(&mut eb);
-                        if !eb.is_empty() {
-                            if let Ok(mut q) = buf_t.lock() {
-                                if !wrote_any {
-                                    q.extend(eb);
-                                }
-                            }
-                        }
-                    }
-                }
-                pid_t.store(0, Ordering::SeqCst);
-                done_t.store(if ok { 1 } else { 2 }, Ordering::SeqCst);
-            });
-
-        if let Ok(mut guard) = ACTIVE_LLM.lock() {
-            *guard = Some(ActiveLlm {
-                gen,
-                buf,
-                done,
-                kill_flag,
-                child_pid,
-            });
-            gen
-        } else {
-            0
+        if packed_len > 131_072 {
+            return 0;
         }
+        let mut args = Vec::new();
+        if !packed_args.is_null() && packed_len > 0 {
+            let bytes = std::slice::from_raw_parts(packed_args, packed_len);
+            for part in bytes.split(|&b| b == 0) {
+                if !part.is_empty() {
+                    if args.len() >= 64 {
+                        break;
+                    }
+                    args.push(String::from_utf8_lossy(part).into_owned());
+                }
+            }
+        }
+        spawn_llm_with_args(prog, args)
     }))
     .unwrap_or(0)
 }
@@ -898,13 +1000,111 @@ pub extern "C" fn mycue_llm_cancel(gen: u64) -> i32 {
     .unwrap_or(-1)
 }
 
-/// Writes the most recent microphone PCM samples (up to 12 s) to `path` as a mono i16 WAV.
-/// Returns samples written, 0 if buffer is empty, or -1 on error / invalid path.
+fn pcm_rms(samples: &[i16]) -> f64 {
+    if samples.is_empty() {
+        return 0.0;
+    }
+    let sum: f64 = samples.iter().map(|&s| (s as f64) * (s as f64)).sum();
+    (sum / samples.len() as f64).sqrt()
+}
+
+fn resample_linear_i16(samples: &[i16], src_rate: u32, dst_rate: u32) -> Vec<i16> {
+    if samples.is_empty() || src_rate == 0 || dst_rate == 0 || src_rate == dst_rate {
+        return samples.to_vec();
+    }
+    let out_len = ((samples.len() as u64) * (dst_rate as u64) / (src_rate as u64)).max(1) as usize;
+    let mut out = Vec::with_capacity(out_len);
+    if dst_rate < src_rate {
+        // Simple box-filter anti-alias decimation (ideal for 48 kHz -> 16 kHz STT).
+        for i in 0..out_len {
+            let start = (i as u64 * src_rate as u64 / dst_rate as u64) as usize;
+            let end = (((i + 1) as u64 * src_rate as u64 / dst_rate as u64) as usize)
+                .max(start + 1)
+                .min(samples.len());
+            if start >= samples.len() {
+                break;
+            }
+            let sum: i64 = samples[start..end].iter().map(|&s| s as i64).sum();
+            out.push((sum / (end - start) as i64) as i16);
+        }
+    } else {
+        let ratio = (src_rate as f64) / (dst_rate as f64);
+        for i in 0..out_len {
+            let pos = (i as f64) * ratio;
+            let idx = (pos as usize).min(samples.len() - 1);
+            let next = (idx + 1).min(samples.len() - 1);
+            let frac = pos - idx as f64;
+            let v = samples[idx] as f64 * (1.0 - frac) + samples[next] as f64 * frac;
+            out.push(v.clamp(-32768.0, 32767.0) as i16);
+        }
+    }
+    out
+}
+
+/// Chooses the cleanest speech track between system audio (`Sys`) and microphone (`Mic`),
+/// preferring `Sys` when video/call audio dominates (avoids laptop mic speaker bleed),
+/// and mixing both when both carry meaningful speech. Always returns 16 kHz mono PCM.
+fn select_and_mix_pcm_16k(mic_rate: u32, mic: &[i16], sys_rate: u32, sys: &[i16]) -> (u32, Vec<i16>) {
+    let mic_16 = resample_linear_i16(mic, mic_rate.max(8_000), 16_000);
+    let sys_16 = resample_linear_i16(sys, sys_rate.max(8_000), 16_000);
+    if sys_16.is_empty() {
+        return (16_000, mic_16);
+    }
+    if mic_16.is_empty() {
+        return (16_000, sys_16);
+    }
+    let sys_rms = pcm_rms(&sys_16);
+    let mic_rms = pcm_rms(&mic_16);
+    if sys_rms >= 140.0 && mic_rms < sys_rms * 0.85 {
+        return (16_000, sys_16);
+    }
+    if sys_rms < 80.0 && mic_rms >= 80.0 {
+        return (16_000, mic_16);
+    }
+    if sys_rms < 80.0 && mic_rms < 80.0 {
+        return (16_000, Vec::new());
+    }
+    let len = sys_16.len().max(mic_16.len());
+    let mut mixed = Vec::with_capacity(len);
+    for i in 0..len {
+        let s = sys_16.get(i).copied().unwrap_or(0) as f32;
+        let m = mic_16.get(i).copied().unwrap_or(0) as f32;
+        let v = (s * 0.65 + m * 0.65).clamp(-32768.0, 32767.0) as i16;
+        mixed.push(v);
+    }
+    (16_000, mixed)
+}
+
+fn write_wav_mono_i16(path: &str, sample_rate: u32, samples: &[i16]) -> bool {
+    let data_bytes = (samples.len() * 2) as u32;
+    let byte_rate = sample_rate * 2;
+    let mut wav = Vec::with_capacity(44 + data_bytes as usize);
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36u32 + data_bytes).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&sample_rate.to_le_bytes());
+    wav.extend_from_slice(&byte_rate.to_le_bytes());
+    wav.extend_from_slice(&2u16.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&data_bytes.to_le_bytes());
+    for s in samples {
+        wav.extend_from_slice(&s.to_le_bytes());
+    }
+    std::fs::write(path, &wav).is_ok()
+}
+
+/// Writes the most recent `Sys`/`Mic` audio (16 kHz mono WAV, up to 12 s) to `path`.
+/// When `clear != 0`, drains both turn buffers after snapshotting so auto-VAD turns never repeat.
+/// Returns samples written, 0 if silent/empty, or -1 on error / invalid path.
 ///
 /// # Safety
 /// Caller must ensure `path` is a valid NUL-terminated UTF-8 C string.
 #[no_mangle]
-pub unsafe extern "C" fn mycue_audio_save_recent_wav(path: *const std::ffi::c_char) -> i32 {
+pub unsafe extern "C" fn mycue_audio_save_turn_wav(path: *const std::ffi::c_char, clear: i32) -> i32 {
     if path.is_null() {
         return -1;
     }
@@ -913,35 +1113,179 @@ pub unsafe extern "C" fn mycue_audio_save_recent_wav(path: *const std::ffi::c_ch
             Some(p) => p,
             None => return -1,
         };
-        let (sample_rate, samples): (u32, Vec<i16>) = match MIC_RECENT_PCM.lock() {
-            Ok(rec) => (rec.sample_rate, rec.samples.iter().copied().collect()),
+        let (mic_rate, mic_samples) = match MIC_RECENT_PCM.lock() {
+            Ok(mut rec) => {
+                let v: Vec<i16> = if clear != 0 {
+                    rec.samples.drain(..).collect()
+                } else {
+                    rec.samples.iter().copied().collect()
+                };
+                (rec.sample_rate, v)
+            }
             Err(_) => return -1,
         };
-        if samples.is_empty() {
+        let (sys_rate, sys_samples) = match SYS_RECENT_PCM.lock() {
+            Ok(mut rec) => {
+                let v: Vec<i16> = if clear != 0 {
+                    rec.samples.drain(..).collect()
+                } else {
+                    rec.samples.iter().copied().collect()
+                };
+                (rec.sample_rate, v)
+            }
+            Err(_) => return -1,
+        };
+        let (out_rate, out_samples) = select_and_mix_pcm_16k(mic_rate, &mic_samples, sys_rate, &sys_samples);
+        if out_samples.is_empty() || pcm_rms(&out_samples) < 50.0 {
             return 0;
         }
-        let data_bytes = (samples.len() * 2) as u32;
-        let byte_rate = sample_rate * 2;
-        let mut wav = Vec::with_capacity(44 + data_bytes as usize);
-        wav.extend_from_slice(b"RIFF");
-        wav.extend_from_slice(&(36u32 + data_bytes).to_le_bytes());
-        wav.extend_from_slice(b"WAVEfmt ");
-        wav.extend_from_slice(&16u32.to_le_bytes());
-        wav.extend_from_slice(&1u16.to_le_bytes());
-        wav.extend_from_slice(&1u16.to_le_bytes());
-        wav.extend_from_slice(&sample_rate.to_le_bytes());
-        wav.extend_from_slice(&byte_rate.to_le_bytes());
-        wav.extend_from_slice(&2u16.to_le_bytes());
-        wav.extend_from_slice(&16u16.to_le_bytes());
-        wav.extend_from_slice(b"data");
-        wav.extend_from_slice(&data_bytes.to_le_bytes());
-        for s in &samples {
-            wav.extend_from_slice(&s.to_le_bytes());
-        }
-        if std::fs::write(&out_path, &wav).is_err() {
+        if !write_wav_mono_i16(&out_path, out_rate, &out_samples) {
             return -1;
         }
-        samples.len().min(i32::MAX as usize) as i32
+        out_samples.len().min(i32::MAX as usize) as i32
     }))
     .unwrap_or(-1)
+}
+
+/// Writes the most recent `Sys`/`Mic` PCM audio (16 kHz mono WAV, up to 12 s) to `path`
+/// without clearing the buffers (backwards-compatible wrapper over `mycue_audio_save_turn_wav`).
+///
+/// # Safety
+/// Caller must ensure `path` is a valid NUL-terminated UTF-8 C string.
+#[no_mangle]
+pub unsafe extern "C" fn mycue_audio_save_recent_wav(path: *const std::ffi::c_char) -> i32 {
+    mycue_audio_save_turn_wav(path, 0)
+}
+
+/// Starts real-time Deepgram Nova-3 WebSocket streaming STT (`wss://api.deepgram.com/v1/listen`).
+/// Returns 0 on success, -2 if `DEEPGRAM_API_KEY` is missing, or -1 on error.
+#[no_mangle]
+pub extern "C" fn mycue_stt_start() -> i32 {
+    catch_unwind(|| crate::deepgram_ws::start_streaming()).unwrap_or(-1)
+}
+
+/// Stops the live Deepgram WebSocket stream cleanly.
+#[no_mangle]
+pub extern "C" fn mycue_stt_stop() -> i32 {
+    catch_unwind(|| crate::deepgram_ws::stop_streaming()).unwrap_or(-1)
+}
+
+/// Controls whether microphone PCM is allowed to fall back into Deepgram WS STT
+/// when system audio is silent. Default is `0` (OFF — strict meeting mode: only
+/// interviewer system audio feeds STT/Auto Answer so reading answers aloud never
+/// triggers self-answers).
+#[no_mangle]
+pub extern "C" fn mycue_stt_set_mic_fallback(enabled: i32) -> i32 {
+    MIC_STT_FALLBACK.store(enabled != 0, Ordering::SeqCst);
+    0
+}
+
+/// Pushes mono `i16` PCM samples directly into the active Deepgram WebSocket stream
+/// (downsampling to 16 kHz if needed). Used by tests and direct audio pipelines.
+///
+/// # Safety
+/// `samples` must point to at least `len` readable `i16` elements.
+#[no_mangle]
+pub unsafe extern "C" fn mycue_stt_push_pcm_i16(
+    samples: *const i16,
+    len: usize,
+    sample_rate: u32,
+) -> i32 {
+    if samples.is_null() || len == 0 {
+        return 0;
+    }
+    catch_unwind(AssertUnwindSafe(|| {
+        let slice = std::slice::from_raw_parts(samples, len.min(192_000));
+        let down = resample_linear_i16(slice, sample_rate.max(8_000), 16_000);
+        let n = down.len().min(i32::MAX as usize) as i32;
+        crate::deepgram_ws::push_pcm_16k(&down);
+        n
+    }))
+    .unwrap_or(-1)
+}
+
+/// Polls the next Deepgram WebSocket streaming event without blocking.
+/// Writes event kind into `*out_kind` (1=Interim, 2=Final, 3=TurnEnd, 4=Connected, -2=Error, 0=None)
+/// and UTF-8 text into `out_buf`. Returns bytes written (>= 0), or -1 on invalid args.
+///
+/// # Safety
+/// Caller must provide valid writable pointers `out_kind` and `out_buf` (`cap` bytes).
+#[no_mangle]
+pub unsafe extern "C" fn mycue_stt_poll(
+    out_kind: *mut i32,
+    out_buf: *mut u8,
+    cap: usize,
+) -> i32 {
+    if out_kind.is_null() || out_buf.is_null() || cap == 0 {
+        return -1;
+    }
+    catch_unwind(AssertUnwindSafe(|| {
+        match crate::deepgram_ws::poll_event() {
+            Some(ev) => {
+                *out_kind = ev.kind;
+                let bytes = ev.text.as_bytes();
+                let n = bytes.len().min(cap).min(i32::MAX as usize);
+                if n > 0 {
+                    std::ptr::copy_nonoverlapping(bytes.as_ptr(), out_buf, n);
+                }
+                n as i32
+            }
+            None => {
+                *out_kind = 0;
+                0
+            }
+        }
+    }))
+    .unwrap_or(-1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prefers_system_audio_when_video_dominates_mic_bleed() {
+        let sys = vec![1200i16; 4800];
+        let mic = vec![150i16; 4800];
+        let (sr, out) = select_and_mix_pcm_16k(48_000, &mic, 48_000, &sys);
+        assert_eq!(sr, 16_000);
+        assert_eq!(out.len(), 1600);
+        assert!(pcm_rms(&out) > 1100.0);
+    }
+
+    #[test]
+    fn prefers_mic_when_system_is_silent() {
+        let sys = vec![10i16; 4800];
+        let mic = vec![1500i16; 4800];
+        let (sr, out) = select_and_mix_pcm_16k(48_000, &mic, 48_000, &sys);
+        assert_eq!(sr, 16_000);
+        assert_eq!(out.len(), 1600);
+        assert!(pcm_rms(&out) > 1400.0);
+    }
+
+    #[test]
+    fn mixes_both_channels_without_overflow() {
+        let sys = vec![28_000i16; 1600];
+        let mic = vec![28_000i16; 1600];
+        let (sr, out) = select_and_mix_pcm_16k(16_000, &mic, 16_000, &sys);
+        assert_eq!(sr, 16_000);
+        assert_eq!(out.len(), 1600);
+        assert_eq!(out[0], 32_767);
+    }
+
+    #[test]
+    fn skips_pure_silence() {
+        let sys = vec![5i16; 1600];
+        let mic = vec![5i16; 1600];
+        let (_, out) = select_and_mix_pcm_16k(16_000, &mic, 16_000, &sys);
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn default_meeting_mode_never_routes_mic_to_stt() {
+        assert!(!should_route_mic_to_stt(false, 0));
+        assert!(!should_route_mic_to_stt(false, 10));
+        assert!(should_route_mic_to_stt(true, 0));
+        assert!(!should_route_mic_to_stt(true, 5));
+    }
 }

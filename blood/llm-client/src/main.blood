@@ -55,7 +55,8 @@ pub fn main() -> u8 {
         if args[0u64] == "sse" && args.len() >= 3u64 {
             let url = args[1u64]
             let q = args[2u64]
-            let body = build_openai_chat_body("test-model", "Be concise.", q, true)
+            let model = if args.len() >= 4u64 && !args[3u64].is_empty() { args[3u64] } else { "gpt-4.1-nano" }
+            let body = build_openai_chat_body(model, "Reply concisely in 1-2 sentences in the same language as the question.", q, true)
             let timeout = http.ClientTimeout {
                 connect_ms: 5_000,
                 headers_ms: 10_000,

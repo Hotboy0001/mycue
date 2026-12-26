@@ -1,52 +1,131 @@
-// MyCue Obsidian Glass design tokens & reusable UI components for Blood `ui`.
-//
-// Keeps styling cohesive across the floating overlay today and the upcoming
-// MVP views (Launcher, Settings, Notes) in Faz 5.
+// MyCue Obsidian Glass (Dark) & Frost Glass (Light) design tokens and
+// reusable native UI primitives for Blood `ui`.
 
 namespace mycue_overlay
 
-// ── Color tokens (sRGB → linear stored by ui.Color.srgb) ────────────────────
+// ── Typed theme palette ─────────────────────────────────────────────────────
 
-pub fn c_root_top() -> ui.Color { ui.Color.srgb(15u8, 18u8, 24u8, 0.94) }
-pub fn c_root_bot() -> ui.Color { ui.Color.srgb(10u8, 12u8, 16u8, 0.92) }
-pub fn c_card_bg() -> ui.Color { ui.Color.srgb(18u8, 21u8, 29u8, 0.88) }
-pub fn c_surface() -> ui.Color { ui.Color.srgb(26u8, 30u8, 41u8, 1.0) }
-pub fn c_surface_hover() -> ui.Color { ui.Color.srgb(35u8, 41u8, 55u8, 1.0) }
-pub fn c_surface_press() -> ui.Color { ui.Color.srgb(44u8, 51u8, 68u8, 1.0) }
-pub fn c_ghost_hover() -> ui.Color { ui.Color.srgb(255u8, 255u8, 255u8, 0.08) }
-pub fn c_ghost_press() -> ui.Color { ui.Color.srgb(255u8, 255u8, 255u8, 0.14) }
+@derive(Copy)
+pub struct Palette {
+    pub root_top: ui.Color,
+    pub root_bot: ui.Color,
+    pub card_bg: ui.Color,
+    pub surface: ui.Color,
+    pub surface_hover: ui.Color,
+    pub surface_press: ui.Color,
+    pub code_bg: ui.Color,
+    pub ghost_hover: ui.Color,
+    pub ghost_press: ui.Color,
+    pub border: ui.Color,
+    pub border_card: ui.Color,
+    pub hairline: ui.Color,
+    pub text_primary: ui.Color,
+    pub text_body: ui.Color,
+    pub text_muted: ui.Color,
+    pub text_dim: ui.Color,
+    pub indigo: ui.Color,
+    pub indigo_hover: ui.Color,
+    pub indigo_press: ui.Color,
+    pub indigo_soft: ui.Color,
+    pub indigo_border: ui.Color,
+    pub emerald: ui.Color,
+    pub emerald_soft: ui.Color,
+    pub emerald_hover: ui.Color,
+    pub emerald_border: ui.Color,
+    pub amber: ui.Color,
+    pub amber_soft: ui.Color,
+    pub amber_hover: ui.Color,
+    pub amber_border: ui.Color,
+    pub coral: ui.Color,
+    pub coral_soft: ui.Color,
+    pub coral_hover: ui.Color,
+    pub coral_border: ui.Color,
+    pub meter_off: ui.Color,
+}
 
-pub fn c_border() -> ui.Color { ui.Color.srgb(255u8, 255u8, 255u8, 0.10) }
-pub fn c_border_card() -> ui.Color { ui.Color.srgb(255u8, 255u8, 255u8, 0.075) }
-pub fn c_hairline() -> ui.Color { ui.Color.srgb(255u8, 255u8, 255u8, 0.065) }
+pub fn palette(mode: ThemeMode) -> Palette {
+    match mode {
+        ThemeMode.Dark => Palette {
+            root_top: ui.Color.srgb(15u8, 18u8, 24u8, 0.94),
+            root_bot: ui.Color.srgb(10u8, 12u8, 16u8, 0.92),
+            card_bg: ui.Color.srgb(18u8, 21u8, 29u8, 0.88),
+            surface: ui.Color.srgb(26u8, 30u8, 41u8, 1.0),
+            surface_hover: ui.Color.srgb(35u8, 41u8, 55u8, 1.0),
+            surface_press: ui.Color.srgb(44u8, 51u8, 68u8, 1.0),
+            code_bg: ui.Color.srgb(11u8, 14u8, 20u8, 0.95),
+            ghost_hover: ui.Color.srgb(255u8, 255u8, 255u8, 0.08),
+            ghost_press: ui.Color.srgb(255u8, 255u8, 255u8, 0.14),
+            border: ui.Color.srgb(255u8, 255u8, 255u8, 0.10),
+            border_card: ui.Color.srgb(255u8, 255u8, 255u8, 0.075),
+            hairline: ui.Color.srgb(255u8, 255u8, 255u8, 0.065),
+            text_primary: ui.Color.srgb(244u8, 246u8, 251u8, 1.0),
+            text_body: ui.Color.srgb(198u8, 206u8, 221u8, 1.0),
+            text_muted: ui.Color.srgb(122u8, 134u8, 154u8, 1.0),
+            text_dim: ui.Color.srgb(88u8, 99u8, 118u8, 1.0),
+            indigo: ui.Color.srgb(88u8, 94u8, 242u8, 1.0),
+            indigo_hover: ui.Color.srgb(104u8, 110u8, 248u8, 1.0),
+            indigo_press: ui.Color.srgb(72u8, 76u8, 220u8, 1.0),
+            indigo_soft: ui.Color.srgb(27u8, 30u8, 60u8, 1.0),
+            indigo_border: ui.Color.srgb(129u8, 140u8, 248u8, 0.34),
+            emerald: ui.Color.srgb(52u8, 211u8, 153u8, 1.0),
+            emerald_soft: ui.Color.srgb(14u8, 38u8, 32u8, 1.0),
+            emerald_hover: ui.Color.srgb(20u8, 52u8, 43u8, 1.0),
+            emerald_border: ui.Color.srgb(52u8, 211u8, 153u8, 0.32),
+            amber: ui.Color.srgb(251u8, 191u8, 36u8, 1.0),
+            amber_soft: ui.Color.srgb(42u8, 31u8, 14u8, 1.0),
+            amber_hover: ui.Color.srgb(56u8, 41u8, 18u8, 1.0),
+            amber_border: ui.Color.srgb(251u8, 191u8, 36u8, 0.34),
+            coral: ui.Color.srgb(248u8, 113u8, 113u8, 1.0),
+            coral_soft: ui.Color.srgb(46u8, 20u8, 24u8, 1.0),
+            coral_hover: ui.Color.srgb(64u8, 26u8, 32u8, 1.0),
+            coral_border: ui.Color.srgb(248u8, 113u8, 113u8, 0.34),
+            meter_off: ui.Color.srgb(39u8, 46u8, 60u8, 1.0),
+        },
+        ThemeMode.Light => Palette {
+            root_top: ui.Color.srgb(248u8, 249u8, 252u8, 0.96),
+            root_bot: ui.Color.srgb(239u8, 242u8, 248u8, 0.95),
+            card_bg: ui.Color.srgb(255u8, 255u8, 255u8, 0.92),
+            surface: ui.Color.srgb(236u8, 240u8, 247u8, 1.0),
+            surface_hover: ui.Color.srgb(225u8, 231u8, 241u8, 1.0),
+            surface_press: ui.Color.srgb(212u8, 220u8, 234u8, 1.0),
+            code_bg: ui.Color.srgb(232u8, 236u8, 244u8, 1.0),
+            ghost_hover: ui.Color.srgb(15u8, 23u8, 42u8, 0.06),
+            ghost_press: ui.Color.srgb(15u8, 23u8, 42u8, 0.12),
+            border: ui.Color.srgb(15u8, 23u8, 42u8, 0.12),
+            border_card: ui.Color.srgb(15u8, 23u8, 42u8, 0.09),
+            hairline: ui.Color.srgb(15u8, 23u8, 42u8, 0.08),
+            text_primary: ui.Color.srgb(15u8, 23u8, 42u8, 1.0),
+            text_body: ui.Color.srgb(51u8, 65u8, 85u8, 1.0),
+            text_muted: ui.Color.srgb(100u8, 116u8, 139u8, 1.0),
+            text_dim: ui.Color.srgb(148u8, 163u8, 184u8, 1.0),
+            indigo: ui.Color.srgb(79u8, 70u8, 229u8, 1.0),
+            indigo_hover: ui.Color.srgb(67u8, 56u8, 202u8, 1.0),
+            indigo_press: ui.Color.srgb(55u8, 48u8, 163u8, 1.0),
+            indigo_soft: ui.Color.srgb(238u8, 242u8, 255u8, 1.0),
+            indigo_border: ui.Color.srgb(99u8, 102u8, 241u8, 0.36),
+            emerald: ui.Color.srgb(5u8, 150u8, 105u8, 1.0),
+            emerald_soft: ui.Color.srgb(236u8, 253u8, 245u8, 1.0),
+            emerald_hover: ui.Color.srgb(209u8, 250u8, 229u8, 1.0),
+            emerald_border: ui.Color.srgb(16u8, 185u8, 129u8, 0.38),
+            amber: ui.Color.srgb(217u8, 119u8, 6u8, 1.0),
+            amber_soft: ui.Color.srgb(255u8, 251u8, 235u8, 1.0),
+            amber_hover: ui.Color.srgb(254u8, 243u8, 199u8, 1.0),
+            amber_border: ui.Color.srgb(245u8, 158u8, 11u8, 0.40),
+            coral: ui.Color.srgb(220u8, 38u8, 38u8, 1.0),
+            coral_soft: ui.Color.srgb(254u8, 242u8, 242u8, 1.0),
+            coral_hover: ui.Color.srgb(254u8, 226u8, 226u8, 1.0),
+            coral_border: ui.Color.srgb(239u8, 68u8, 68u8, 0.38),
+            meter_off: ui.Color.srgb(203u8, 213u8, 225u8, 1.0),
+        },
+    }
+}
 
-pub fn c_text_primary() -> ui.Color { ui.Color.srgb(244u8, 246u8, 251u8, 1.0) }
-pub fn c_text_body() -> ui.Color { ui.Color.srgb(198u8, 206u8, 221u8, 1.0) }
-pub fn c_text_muted() -> ui.Color { ui.Color.srgb(122u8, 134u8, 154u8, 1.0) }
-pub fn c_text_dim() -> ui.Color { ui.Color.srgb(88u8, 99u8, 118u8, 1.0) }
-
-pub fn c_indigo() -> ui.Color { ui.Color.srgb(88u8, 94u8, 242u8, 1.0) }
-pub fn c_indigo_hover() -> ui.Color { ui.Color.srgb(104u8, 110u8, 248u8, 1.0) }
-pub fn c_indigo_press() -> ui.Color { ui.Color.srgb(72u8, 76u8, 220u8, 1.0) }
-pub fn c_indigo_soft() -> ui.Color { ui.Color.srgb(27u8, 30u8, 60u8, 1.0) }
-pub fn c_indigo_border() -> ui.Color { ui.Color.srgb(129u8, 140u8, 248u8, 0.34) }
-
-pub fn c_emerald() -> ui.Color { ui.Color.srgb(52u8, 211u8, 153u8, 1.0) }
-pub fn c_emerald_soft() -> ui.Color { ui.Color.srgb(14u8, 38u8, 32u8, 1.0) }
-pub fn c_emerald_hover() -> ui.Color { ui.Color.srgb(20u8, 52u8, 43u8, 1.0) }
-pub fn c_emerald_border() -> ui.Color { ui.Color.srgb(52u8, 211u8, 153u8, 0.32) }
-
-pub fn c_amber() -> ui.Color { ui.Color.srgb(251u8, 191u8, 36u8, 1.0) }
-pub fn c_amber_soft() -> ui.Color { ui.Color.srgb(42u8, 31u8, 14u8, 1.0) }
-pub fn c_amber_hover() -> ui.Color { ui.Color.srgb(56u8, 41u8, 18u8, 1.0) }
-pub fn c_amber_border() -> ui.Color { ui.Color.srgb(251u8, 191u8, 36u8, 0.34) }
-
-pub fn c_coral() -> ui.Color { ui.Color.srgb(248u8, 113u8, 113u8, 1.0) }
-pub fn c_coral_soft() -> ui.Color { ui.Color.srgb(46u8, 20u8, 24u8, 1.0) }
-pub fn c_coral_hover() -> ui.Color { ui.Color.srgb(64u8, 26u8, 32u8, 1.0) }
-pub fn c_coral_border() -> ui.Color { ui.Color.srgb(248u8, 113u8, 113u8, 0.34) }
-
-pub fn c_meter_off() -> ui.Color { ui.Color.srgb(39u8, 46u8, 60u8, 1.0) }
+pub fn ui_theme(mode: ThemeMode) -> ui.tokens.Theme {
+    match mode {
+        ThemeMode.Dark => ui.tokens.Theme.Dark,
+        ThemeMode.Light => ui.tokens.Theme.Light,
+    }
+}
 
 // ── Reusable visual primitives ──────────────────────────────────────────────
 
@@ -75,7 +154,7 @@ pub fn stop_square<Msg>(mut v: ui.View<Msg>, key: str, size: f32, color: ui.Colo
     })
 }
 
-pub fn brand_mark<Msg>(mut v: ui.View<Msg>, key: str) {
+pub fn brand_mark<Msg>(mut v: ui.View<Msg>, key: str, pal: Palette) {
     let st = v.style(ui.Style {
         gradient: .Some(ui.Gradient {
             from: ui.Color.srgb(112u8, 108u8, 248u8, 1.0),
@@ -87,7 +166,7 @@ pub fn brand_mark<Msg>(mut v: ui.View<Msg>, key: str) {
         radius: 5.0,
     })
     let inner_st = v.style(ui.Style {
-        bg: .Some(c_root_bot()),
+        bg: .Some(pal.root_bot),
         corners: .Circle,
     })
     v.row(key, ui.Box {
@@ -105,26 +184,14 @@ pub fn brand_mark<Msg>(mut v: ui.View<Msg>, key: str) {
     }
 }
 
-pub fn hairline_h<Msg>(mut v: ui.View<Msg>, key: str) {
-    let st = v.style(ui.Style {
-        bg: .Some(c_hairline()),
-    })
-    v.rect(key, ui.Box {
-        w: .Fill,
-        h: .Fixed { pt: 1.0 },
-        style: st,
-    })
+pub fn hairline_h<Msg>(mut v: ui.View<Msg>, key: str, pal: Palette) {
+    let st = v.style(ui.Style { bg: .Some(pal.hairline) })
+    v.rect(key, ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st })
 }
 
-pub fn hairline_v<Msg>(mut v: ui.View<Msg>, key: str, h: f32) {
-    let st = v.style(ui.Style {
-        bg: .Some(c_border()),
-    })
-    v.rect(key, ui.Box {
-        w: .Fixed { pt: 1.0 },
-        h: .Fixed { pt: h },
-        style: st,
-    })
+pub fn hairline_v<Msg>(mut v: ui.View<Msg>, key: str, h: f32, pal: Palette) {
+    let st = v.style(ui.Style { bg: .Some(pal.border) })
+    v.rect(key, ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: h }, style: st })
 }
 
 /// Vertically centered interactive capsule button (`row` + `on_click` avoids
@@ -160,7 +227,7 @@ pub fn pill_btn<Msg>(
         pref,
     ))
     let lbl_st = v.style(ui.Style {
-        font: ui.Font.sized(11.5, ui.FACE_MEDIUM),
+        font: ui.Font.sized(11.0, ui.FACE_MEDIUM),
         color: .Some(fg),
     })
     v.row(key, ui.Box {
@@ -179,6 +246,7 @@ pub fn icon_btn<Msg>(
     mut v: ui.View<Msg>,
     key: str,
     glyph: str,
+    pal: Palette,
     fg: ui.Color,
     size: f32,
     font_pt: f32,
@@ -189,8 +257,8 @@ pub fn icon_btn<Msg>(
     let st = v.style(interactive_style(
         ui.Style {
             bg: .Some(ui.Color.clear()),
-            hover_bg: .Some(c_ghost_hover()),
-            pressed_bg: .Some(c_ghost_press()),
+            hover_bg: .Some(pal.ghost_hover),
+            pressed_bg: .Some(pal.ghost_press),
             corners: .Circle,
             focus_for: id,
         },
@@ -241,15 +309,167 @@ pub fn chip_badge<Msg>(
     }
 }
 
-priv fn bar_color(idx: i32, active: bool) -> ui.Color {
+pub fn keycap_badge<Msg>(mut v: ui.View<Msg>, key: str, label: str, pal: Palette) {
+    let st = v.style(ui.Style {
+        bg: .Some(pal.surface),
+        border: .Some(pal.border_card),
+        border_w: 1.0,
+        corners: .Rounded,
+        radius: 5.0,
+        pad: ui.Insets.xy(7.0, 2.5),
+    })
+    let txt_st = v.style(ui.Style {
+        font: ui.Font.sized(10.5, ui.FACE_TABULAR_MONO),
+        color: .Some(pal.text_body),
+    })
+    v.row(key, ui.Box { w: .Hug, h: .Hug, align: .Center, style: st }) { mut v =>
+        v.text("k", label, txt_st)
+    }
+}
+
+/// Interactive pill toggle row for Settings.
+pub fn toggle_row<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    checked: bool,
+    pal: Palette,
+    pref: ui.MotionPref,
+    move msg: Msg,
+) {
+    let lbl_st = v.style(ui.Style {
+        font: ui.Font.sized(12.5, ui.FACE_REGULAR),
+        color: .Some(pal.text_body),
+    })
+    let track_bg = if checked { pal.indigo } else { pal.surface }
+    let track_br = if checked { pal.indigo_border } else { pal.border }
+    let track_st = v.style(interactive_style(
+        ui.Style {
+            bg: .Some(track_bg),
+            border: .Some(track_br),
+            border_w: 1.0,
+            corners: .Capsule,
+            pad: ui.Insets.all(2.0),
+        },
+        M_STATE,
+        pref,
+    ))
+    let knob_st = v.style(ui.Style {
+        bg: .Some(ui.Color.srgb(255u8, 255u8, 255u8, 1.0)),
+        corners: .Circle,
+    })
+    v.row(key, ui.Box {
+        w: .Fill,
+        h: .Fixed { pt: 30.0 },
+        align: .Center,
+        justify: .SpaceBetween,
+    }) { mut v =>
+        v.text("lbl", label, lbl_st)
+        v.row("sw", ui.Box {
+            w: .Fixed { pt: 38.0 },
+            h: .Fixed { pt: 22.0 },
+            align: .Center,
+            justify: if checked { .End } else { .Start },
+            style: track_st,
+        }) { mut v =>
+            v.rect("knob", ui.Box { w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 16.0 }, style: knob_st })
+            v.on_click(move msg)
+        }
+    }
+}
+
+/// Renders parsed Markdown blocks (headings, bullets, paragraphs, code blocks).
+pub fn markdown_cue_view<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    text: str,
+    pal: Palette,
+    scale: f32,
+    is_err: bool,
+) {
+    let blocks = parse_md_blocks(text)
+    if blocks.is_empty() {
+        return
+    }
+    let body_st = v.style(ui.Style {
+        font: ui.Font.sized(12.5 * scale, ui.FACE_REGULAR),
+        color: .Some(if is_err { pal.coral } else { pal.text_body }),
+    })
+    let hdr_st = v.style(ui.Style {
+        font: ui.Font.sized(12.5 * scale, ui.FACE_SEMIBOLD),
+        color: .Some(pal.text_primary),
+    })
+    let bullet_dot_st = v.style(ui.Style {
+        font: ui.Font.sized(12.0 * scale, ui.FACE_SEMIBOLD),
+        color: .Some(pal.indigo),
+    })
+    let code_box_st = v.style(ui.Style {
+        bg: .Some(pal.code_bg),
+        border: .Some(pal.border_card),
+        border_w: 1.0,
+        corners: .Rounded,
+        radius: 8.0,
+        pad: ui.Insets.xy(10.0, 7.0),
+    })
+    let code_st = v.style(ui.Style {
+        font: ui.Font.sized(11.0 * scale, ui.FACE_TABULAR_MONO),
+        color: .Some(pal.text_primary),
+    })
+    let lang_st = v.style(ui.Style {
+        font: ui.Font.sized(9.0, ui.FACE_TABULAR_MONO),
+        color: .Some(pal.text_dim),
+    })
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+        let i = 0u64
+        while i < blocks.len() {
+            let b = blocks[i]
+            match b.kind {
+                MdKind.Heading => {
+                    v.text_box("md_${i}", b.text, .Fill, .Hug, hdr_st)
+                },
+                MdKind.Bullet => {
+                    v.row("md_${i}", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Start }) { mut v =>
+                        v.text("dot", "•", bullet_dot_st)
+                        v.text_box("t", b.text, .Fill, .Hug, body_st)
+                    }
+                },
+                MdKind.CodeBlock => {
+                    let num_st = v.style(ui.Style {
+                        font: ui.Font.sized(10.5 * scale, ui.FACE_TABULAR_MONO),
+                        color: .Some(pal.text_dim),
+                    })
+                    v.col("md_${i}", ui.Box { w: .Fill, h: .Hug, gap: 4.0, style: code_box_st }) { mut v =>
+                        if !b.lang.is_empty() {
+                            v.text("lang", b.lang, lang_st)
+                        }
+                        let ln = 1u64
+                        for code_line in b.text.split("\n") {
+                            v.row("cl_${ln}", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Start }) { mut v =>
+                                v.text("n", "${ln}", num_st)
+                                v.text_box("c", code_line, .Fill, .Hug, code_st)
+                            }
+                            ln = ln + 1u64
+                        }
+                    }
+                },
+                MdKind.Paragraph => {
+                    v.text_box("md_${i}", b.text, .Fill, .Hug, body_st)
+                },
+            }
+            i = i + 1u64
+        }
+    }
+}
+
+priv fn bar_color(idx: i32, active: bool, pal: Palette) -> ui.Color {
     if !active {
-        c_meter_off()
+        pal.meter_off
     } else if idx >= 6i32 {
-        c_amber()
+        pal.amber
     } else if idx >= 4i32 {
-        c_emerald()
+        pal.emerald
     } else {
-        c_indigo()
+        pal.indigo
     }
 }
 
@@ -279,10 +499,8 @@ priv fn bar_threshold(idx: i32) -> i32 {
     }
 }
 
-/// Real graphical 8-bar audio level meter built with rounded capsule `rect`s
-/// driven by `M_METER` interruptible springs (fast attack, gentle decay) and
-/// sRGB-blended intensity colors.
-pub fn level_meter<Msg>(mut v: ui.View<Msg>, key: str, listening: bool, peak: i32, pref: ui.MotionPref) {
+/// Real graphical 8-bar audio level meter driven by `M_METER` springs.
+pub fn level_meter<Msg>(mut v: ui.View<Msg>, key: str, listening: bool, peak: i32, pal: Palette, pref: ui.MotionPref) {
     v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 14.0 }, gap: 2.5, align: .Center }) { mut v =>
         let i = 0i32
         while i < 8i32 {
@@ -300,16 +518,9 @@ pub fn level_meter<Msg>(mut v: ui.View<Msg>, key: str, listening: bool, peak: i3
             } else {
                 if active { 1.0 } else { 0.0 }
             }
-            let bar_c = ui.Color.mix_srgb(c_meter_off(), bar_color(i, true), if active { 1.0 } else { blend * 0.65 })
-            let st = v.style(ui.Style {
-                bg: .Some(bar_c),
-                corners: .Capsule,
-            })
-            v.rect("b${i}", ui.Box {
-                w: .Fixed { pt: 3.0 },
-                h: .Fixed { pt: clamped_h },
-                style: st,
-            })
+            let bar_c = ui.Color.mix_srgb(pal.meter_off, bar_color(i, true, pal), if active { 1.0 } else { blend * 0.65 })
+            let st = v.style(ui.Style { bg: .Some(bar_c), corners: .Capsule })
+            v.rect("b${i}", ui.Box { w: .Fixed { pt: 3.0 }, h: .Fixed { pt: clamped_h }, style: st })
             i = i + 1i32
         }
     }

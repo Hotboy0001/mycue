@@ -1,0 +1,232 @@
+// Non-secret user preferences persistence (`~/.config/mycue/config.ini` on Unix,
+// `%APPDATA%\mycue\config.ini` on Windows). Never writes API keys or secrets.
+
+namespace mycue_overlay
+
+@derive(Copy, Eq, Show)
+pub enum ThemeMode {
+    Dark,
+    Light,
+}
+
+@derive(Copy, Eq, Show)
+pub enum TextSize {
+    Small,
+    Medium,
+    Large,
+}
+
+pub fn ThemeMode.code(t: ThemeMode) -> str {
+    match t { ThemeMode.Dark => "dark", ThemeMode.Light => "light" }
+}
+
+pub fn parse_theme_mode(s: str) -> ThemeMode {
+    if s.trim() == "light" { ThemeMode.Light } else { ThemeMode.Dark }
+}
+
+pub fn TextSize.code(t: TextSize) -> str {
+    match t { TextSize.Small => "s", TextSize.Medium => "m", TextSize.Large => "l" }
+}
+
+pub fn parse_text_size(s: str) -> TextSize {
+    match s.trim() {
+        "s" => TextSize.Small,
+        "l" => TextSize.Large,
+        _ => TextSize.Medium,
+    }
+}
+
+pub fn TextSize.scale(t: TextSize) -> f32 {
+    match t {
+        TextSize.Small => 0.90,
+        TextSize.Medium => 1.00,
+        TextSize.Large => 1.14,
+    }
+}
+
+pub fn motion_code(m: ui.MotionPref) -> str {
+    match m {
+        ui.MotionPref.Full => "full",
+        ui.MotionPref.Reduced => "reduced",
+        ui.MotionPref.Instant => "instant",
+    }
+}
+
+pub fn parse_motion(s: str) -> ui.MotionPref {
+    match s.trim() {
+        "reduced" => ui.MotionPref.Reduced,
+        "instant" => ui.MotionPref.Instant,
+        _ => ui.MotionPref.Full,
+    }
+}
+
+pub struct UserConfig {
+    pub theme: ThemeMode = ThemeMode.Dark,
+    pub text_size: TextSize = TextSize.Medium,
+    pub motion_pref: ui.MotionPref = ui.MotionPref.Full,
+    pub lang: Lang = Lang.En,
+    pub compact: bool = false,
+    pub mirror_guard: bool = false,
+    pub auto_answer: bool = true,
+    pub mic_test_mode: bool = false,
+    pub provider_label: str = "",
+    pub model_id: str = "",
+    pub model_effort: str = "",
+}
+
+priv fn config_dir() -> Option<str> needs { std.sys.Env } {
+    if std.os.target_os() == 2u8 {
+        if std.sys.Env.var_non_empty("APPDATA") is .Some(ad) {
+            return .Some("${ad}\\mycue")
+        }
+        return .None
+    }
+    if std.sys.Env.var_non_empty("XDG_CONFIG_HOME") is .Some(xdg) {
+        return .Some("${xdg}/mycue")
+    }
+    if std.sys.Env.var_non_empty("HOME") is .Some(home) {
+        return .Some("${home}/.config/mycue")
+    }
+    .None
+}
+
+pub fn config_path() -> Option<str> needs { std.sys.Env } {
+    match config_dir() {
+        .Some(dir) => {
+            let sep = if std.os.target_os() == 2u8 { "\\" } else { "/" }
+            .Some("${dir}${sep}config.ini")
+        },
+        .None => .None,
+    }
+}
+
+pub fn notes_file_path() -> Option<str> needs { std.sys.Env } {
+    match config_dir() {
+        .Some(dir) => {
+            let sep = if std.os.target_os() == 2u8 { "\\" } else { "/" }
+            .Some("${dir}${sep}notes.md")
+        },
+        .None => .None,
+    }
+}
+
+pub fn format_config(cfg: UserConfig) -> str {
+    let mg = if cfg.mirror_guard { "true" } else { "false" }
+    let cp = if cfg.compact { "true" } else { "false" }
+    let aa = if cfg.auto_answer { "true" } else { "false" }
+    let mt = if cfg.mic_test_mode { "true" } else { "false" }
+    "theme=${cfg.theme.code()}\ntext_size=${cfg.text_size.code()}\nmotion=${motion_code(cfg.motion_pref)}\nlang=${cfg.lang.code()}\ncompact=${cp}\nmirror_guard=${mg}\nauto_answer=${aa}\nmic_test_mode=${mt}\nprovider=${cfg.provider_label}\nmodel_id=${cfg.model_id}\nmodel_effort=${cfg.model_effort}\n"
+}
+
+pub fn parse_config(text: str) -> UserConfig {
+    let cfg = UserConfig {}
+    for raw in text.split("\n") {
+        let line = raw.trim()
+        if line.is_empty() || line.starts_with("#") { continue }
+        if line.starts_with("theme=") {
+            cfg.theme = parse_theme_mode(line[6u64..line.len()])
+        } else if line.starts_with("text_size=") {
+            cfg.text_size = parse_text_size(line[10u64..line.len()])
+        } else if line.starts_with("motion=") {
+            cfg.motion_pref = parse_motion(line[7u64..line.len()])
+        } else if line.starts_with("lang=") {
+            cfg.lang = parse_lang(line[5u64..line.len()])
+        } else if line.starts_with("compact=") {
+            cfg.compact = line[8u64..line.len()].trim() == "true"
+        } else if line.starts_with("mirror_guard=") {
+            cfg.mirror_guard = line[13u64..line.len()].trim() == "true"
+        } else if line.starts_with("auto_answer=") {
+            cfg.auto_answer = line[12u64..line.len()].trim() == "true"
+        } else if line.starts_with("mic_test_mode=") {
+            cfg.mic_test_mode = line[14u64..line.len()].trim() == "true"
+        } else if line.starts_with("provider=") {
+            cfg.provider_label = line[9u64..line.len()].trim().clone()
+        } else if line.starts_with("model_id=") {
+            cfg.model_id = line[9u64..line.len()].trim().clone()
+        } else if line.starts_with("model_effort=") {
+            cfg.model_effort = line[13u64..line.len()].trim().clone()
+        }
+    }
+    cfg
+}
+
+pub fn load_user_config() -> UserConfig needs { std.sys.Env, std.sys.Fs } {
+    if config_path() is .Some(p) {
+        let raw = try { std.sys.Fs.read_regular_bounded(p, 16_384u64)? } catch {
+            _ => { return UserConfig {} }
+        }
+        let txt = std.bytes.Bytes.into_str_lossy(move raw)
+        return parse_config(txt)
+    }
+    UserConfig {}
+}
+
+pub fn save_user_config(cfg: UserConfig) -> bool needs { std.sys.Env, std.sys.Fs } {
+    if config_dir() is .Some(dir) {
+        let _ = try { std.sys.Fs.make_dir_all(dir)? } catch { _ => {} }
+    }
+    if config_path() is .Some(p) {
+        let payload = format_config(cfg)
+        let b: buf<u8> = std.buf.new<u8>()
+        std.buf.push_str(mut b, payload)
+        return try {
+            std.sys.Fs.write_atomic(p, std.buf.view_of(b))?
+            true
+        } catch {
+            _ => false
+        }
+    }
+    false
+}
+
+pub fn load_saved_notes() -> str needs { std.sys.Env, std.sys.Fs } {
+    if notes_file_path() is .Some(p) {
+        let raw = try { std.sys.Fs.read_regular_bounded(p, 131_072u64)? } catch {
+            _ => { return "" }
+        }
+        return std.bytes.Bytes.into_str_lossy(move raw)
+    }
+    ""
+}
+
+pub fn save_notes_to_disk(text: str) -> bool needs { std.sys.Env, std.sys.Fs } {
+    if config_dir() is .Some(dir) {
+        let _ = try { std.sys.Fs.make_dir_all(dir)? } catch { _ => {} }
+    }
+    if notes_file_path() is .Some(p) {
+        let b: buf<u8> = std.buf.new<u8>()
+        std.buf.push_str(mut b, text)
+        return try {
+            std.sys.Fs.write_atomic(p, std.buf.view_of(b))?
+            true
+        } catch {
+            _ => false
+        }
+    }
+    false
+}
+
+test "user config roundtrips cleanly without secrets" {
+    let orig = UserConfig {
+        theme: ThemeMode.Light,
+        text_size: TextSize.Large,
+        motion_pref: ui.MotionPref.Reduced,
+        lang: Lang.Tr,
+        compact: true,
+        mirror_guard: true,
+        provider_label: "Claude",
+        model_id: "haiku",
+        model_effort: "low",
+    }
+    let ser = format_config(orig)
+    let got = parse_config(ser)
+    assert got.theme == ThemeMode.Light
+    assert got.text_size == TextSize.Large
+    assert got.motion_pref == ui.MotionPref.Reduced
+    assert got.lang == Lang.Tr
+    assert got.compact
+    assert got.mirror_guard
+    assert got.provider_label == "Claude"
+    assert got.model_id == "haiku"
+    assert got.model_effort == "low"
+}

@@ -1,0 +1,180 @@
+// Faithful Blood port of:
+//   - `electron/utils/rollingTranscriptState.ts` (bounded rolling transcript bar)
+//   - `electron/intelligence/autoAnswerGate.ts` (pure Auto Answer dispatch gate)
+//
+// Zero `unsafe`. Tested against the exact invariants of the original modules.
+
+namespace mycue_overlay
+
+pub const FINAL_SEPARATOR: str = "  ·  "
+pub const ROLLING_TRANSCRIPT_MAX_CHARS: u64 = 8192u64
+
+/// Normalizes a string for overlap comparison only (ASCII lowercase, punctuation -> space,
+/// collapsed whitespace). Never used for display.
+priv fn norm_overlap(s: str) -> str {
+    let raw = std.bytes.of_str(s)
+    let out: Vec<u8> = []
+    let prev_space = true
+    let i = 0u64
+    while i < raw.len() {
+        let b = raw[i]
+        let is_alnum = (b >= 48u8 && b <= 57u8)
+            || (b >= 65u8 && b <= 90u8)
+            || (b >= 97u8 && b <= 122u8)
+            || b >= 128u8
+        if is_alnum {
+            let lc = if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }
+            out.push(lc)
+            prev_space = false
+        } else if !prev_space {
+            out.push(32u8)
+            prev_space = true
+        }
+        i = i + 1u64
+    }
+    while !out.is_empty() && out[out.len() - 1u64] == 32u8 {
+        let _ = try { out.pop()? } catch { _ => 0u8 }
+    }
+    let bytes = std.bytes.Bytes.from_vec(move out)
+    std.bytes.Bytes.into_str_lossy(move bytes)
+}
+
+priv fn find_first_sep(s: str) -> Option<u64> {
+    try { .Some(s.find(FINAL_SEPARATOR)?) } catch { _ => .None }
+}
+
+priv fn find_last_sep(s: str) -> Option<u64> {
+    let sep_len = FINAL_SEPARATOR.len()
+    let pos = 0u64
+    let last: Option<u64> = .None
+    while pos < s.len() {
+        let sub = s[pos..s.len()]
+        let found: Option<u64> = try { .Some(sub.find(FINAL_SEPARATOR)?) } catch { _ => .None }
+        match found {
+            .Some(rel) => {
+                last = .Some(pos + rel)
+                pos = pos + rel + sep_len
+            },
+            .None => break,
+        }
+    }
+    last
+}
+
+/// Bounds a rolling transcript string to `max_chars` by dropping whole leading segments
+/// on `FINAL_SEPARATOR` boundaries so the visible tail is never cut mid-word.
+pub fn cap_rolling_transcript(s: str, max_chars: u64) -> str {
+    let out = s.clone()
+    while out.len() > max_chars {
+        match find_first_sep(out) {
+            .Some(idx) => {
+                let start = idx + FINAL_SEPARATOR.len()
+                out = out[start..out.len()].clone()
+            },
+            .None => break,
+        }
+    }
+    out
+}
+
+/// Combines committed finalized segments with the current live partial preview.
+/// Replaces the previous partial wholesale (matches `rollingTranscriptWithPartial`).
+pub fn rolling_with_partial(committed: str, partial_text: str) -> str {
+    let t = partial_text.trim()
+    if t.is_empty() {
+        return committed.clone()
+    }
+    if committed.is_empty() {
+        return t.clone()
+    }
+    cap_rolling_transcript("${committed}${FINAL_SEPARATOR}${t}", ROLLING_TRANSCRIPT_MAX_CHARS)
+}
+
+/// Commits a final segment into `committed`, replacing a matching in-progress tail
+/// instead of duplicating text (matches `mergeRollingTranscriptFinal`).
+pub fn rolling_merge_final(prev: str, final_text: str) -> str {
+    let t = final_text.trim()
+    if t.is_empty() {
+        return prev.clone()
+    }
+    let sep_opt = find_last_sep(prev)
+    let prefix = match sep_opt {
+        .Some(idx) => prev[0u64..(idx + FINAL_SEPARATOR.len())].clone(),
+        .None => "",
+    }
+    let tail = match sep_opt {
+        .Some(idx) => prev[(idx + FINAL_SEPARATOR.len())..prev.len()].clone(),
+        .None => prev.clone(),
+    }
+    let nt = norm_overlap(t)
+    let ntail = norm_overlap(tail)
+    if !ntail.is_empty() && (nt.starts_with(ntail) || ntail.starts_with(nt)) {
+        return cap_rolling_transcript("${prefix}${t}", ROLLING_TRANSCRIPT_MAX_CHARS)
+    }
+    if !ntail.is_empty() && ntail.ends_with(nt) {
+        return prev.clone()
+    }
+    if prev.is_empty() {
+        t.clone()
+    } else {
+        cap_rolling_transcript("${prev}${FINAL_SEPARATOR}${t}", ROLLING_TRANSCRIPT_MAX_CHARS)
+    }
+}
+
+/// Pure Auto Answer dispatch gate (matches `electron/intelligence/autoAnswerGate.ts`).
+@derive(Copy, Eq, Show)
+pub enum GateVerdict {
+    Dispatch,
+    Disabled,
+    MeetingInactive,
+    StaleGeneration,
+    NoQuestion,
+    AlreadyAnswered,
+    BusyOrCooling,
+}
+
+pub fn evaluate_auto_answer_gate(
+    enabled: bool,
+    meeting_active: bool,
+    gen_at_schedule: u64,
+    gen_now: u64,
+    last_question: str,
+    last_answered: str,
+    engine_accepting: bool,
+) -> GateVerdict {
+    if !enabled { return GateVerdict.Disabled }
+    if !meeting_active { return GateVerdict.MeetingInactive }
+    if gen_now != gen_at_schedule { return GateVerdict.StaleGeneration }
+    let q = last_question.trim()
+    if q.is_empty() { return GateVerdict.NoQuestion }
+    if q == last_answered.trim() { return GateVerdict.AlreadyAnswered }
+    if !engine_accepting { return GateVerdict.BusyOrCooling }
+    GateVerdict.Dispatch
+}
+
+test "rolling transcript merges finals without duplication and caps cleanly" {
+    let a = rolling_merge_final("", "hello world")
+    assert a == "hello world"
+    // Final with capitalization/punctuation replaces matching unpunctuated tail
+    let b = rolling_merge_final(a, "Hello world, how are you?")
+    assert b == "Hello world, how are you?"
+    // New utterance appends after FINAL_SEPARATOR
+    let c = rolling_merge_final(b, "Can you explain the architecture?")
+    assert c == "Hello world, how are you?  ·  Can you explain the architecture?"
+    // Live partial appends without mutating committed
+    let w = rolling_with_partial(c, "and what about")
+    assert w == "Hello world, how are you?  ·  Can you explain the architecture?  ·  and what about"
+    // Cap drops leading segment on separator boundary
+    let capped = cap_rolling_transcript(c, 40u64)
+    assert capped == "Can you explain the architecture?"
+}
+
+test "autoAnswerGate enforces all 6 guards in original priority order" {
+    assert evaluate_auto_answer_gate(false, true, 1u64, 1u64, "Q?", "", true) == GateVerdict.Disabled
+    assert evaluate_auto_answer_gate(true, false, 1u64, 1u64, "Q?", "", true) == GateVerdict.MeetingInactive
+    assert evaluate_auto_answer_gate(true, true, 1u64, 2u64, "Q?", "", true) == GateVerdict.StaleGeneration
+    assert evaluate_auto_answer_gate(true, true, 1u64, 1u64, "   ", "", true) == GateVerdict.NoQuestion
+    assert evaluate_auto_answer_gate(true, true, 1u64, 1u64, "Same?", "Same?", true) == GateVerdict.AlreadyAnswered
+    assert evaluate_auto_answer_gate(true, true, 1u64, 1u64, "New?", "Old?", false) == GateVerdict.BusyOrCooling
+    assert evaluate_auto_answer_gate(true, true, 1u64, 1u64, "New?", "Old?", true) == GateVerdict.Dispatch
+}

@@ -1,0 +1,124 @@
+// Pure lightweight Markdown block parser for live MyCue answers.
+//
+// Recognizes headings (`#`, `##`, `###`), bullet items (`-`, `*`),
+// fenced code blocks (```lang ... ```), and normal paragraphs.
+
+namespace mycue_overlay
+
+@derive(Copy, Eq, Show)
+pub enum MdKind {
+    Heading,
+    Bullet,
+    CodeBlock,
+    Paragraph,
+}
+
+pub struct MdBlock {
+    pub kind: MdKind,
+    pub text: str,
+    pub lang: str,
+}
+
+priv fn strip_inline_md(s: str) -> str {
+    let raw = std.bytes.of_str(s)
+    let out: Vec<u8> = []
+    let n = raw.len()
+    let i = 0u64
+    while i < n {
+        // Strip **bold** markers cleanly
+        if i + 1u64 < n && raw[i] == 42u8 && raw[i + 1u64] == 42u8 {
+            i = i + 2u64
+            continue
+        }
+        out.push(raw[i])
+        i = i + 1u64
+    }
+    let bytes = std.bytes.Bytes.from_vec(move out)
+    std.bytes.Bytes.into_str_lossy(move bytes)
+}
+
+priv fn strip_heading_hashes(line: str) -> Option<str> {
+    if line.starts_with("### ") {
+        return .Some(line[4u64..line.len()].trim().clone())
+    }
+    if line.starts_with("## ") {
+        return .Some(line[3u64..line.len()].trim().clone())
+    }
+    if line.starts_with("# ") {
+        return .Some(line[2u64..line.len()].trim().clone())
+    }
+    .None
+}
+
+priv fn strip_bullet(line: str) -> Option<str> {
+    if line.starts_with("- ") || line.starts_with("* ") {
+        return .Some(line[2u64..line.len()].trim().clone())
+    }
+    .None
+}
+
+/// Parses a cue response into ordered visual blocks without allocating per character.
+pub fn parse_md_blocks(input: str) -> Vec<MdBlock> {
+    let out: Vec<MdBlock> = []
+    let in_code = false
+    let code_lang = ""
+    let code_buf = std.bytes.Bytes.new()
+
+    for raw in input.split("\n") {
+        let trimmed = raw.trim()
+        if trimmed.starts_with("```") {
+            if in_code {
+                out.push(MdBlock {
+                    kind: MdKind.CodeBlock,
+                    text: std.bytes.Bytes.into_str_lossy(move code_buf).trim_end().clone(),
+                    lang: move code_lang,
+                })
+                code_buf = std.bytes.Bytes.new()
+                code_lang = ""
+                in_code = false
+            } else {
+                in_code = true
+                code_lang = trimmed[3u64..trimmed.len()].trim().clone()
+            }
+            continue
+        }
+        if in_code {
+            if code_buf.len() > 0u64 {
+                std.bytes.Bytes.push_str(mut code_buf, "\n")
+            }
+            std.bytes.Bytes.push_str(mut code_buf, raw)
+            continue
+        }
+        if trimmed.is_empty() {
+            continue
+        }
+        if strip_heading_hashes(trimmed) is .Some(h) {
+            out.push(MdBlock { kind: MdKind.Heading, text: strip_inline_md(h), lang: "" })
+        } else if strip_bullet(trimmed) is .Some(b) {
+            out.push(MdBlock { kind: MdKind.Bullet, text: strip_inline_md(b), lang: "" })
+        } else {
+            out.push(MdBlock { kind: MdKind.Paragraph, text: strip_inline_md(trimmed), lang: "" })
+        }
+    }
+
+    if in_code && code_buf.len() > 0u64 {
+        out.push(MdBlock {
+            kind: MdKind.CodeBlock,
+            text: std.bytes.Bytes.into_str_lossy(move code_buf).trim_end().clone(),
+            lang: move code_lang,
+        })
+    }
+    out
+}
+
+test "parse_md_blocks parses headings, bullets, paragraphs, and fenced code" {
+    let sample = "## Key Points\n- **First** item\n* Second item\nPlain summary.\n```rust\nfn main() {}\n```\n"
+    let blocks = parse_md_blocks(sample)
+    assert blocks.len() == 5u64
+    assert blocks[0u64].kind == MdKind.Heading && blocks[0u64].text == "Key Points"
+    assert blocks[1u64].kind == MdKind.Bullet && blocks[1u64].text == "First item"
+    assert blocks[2u64].kind == MdKind.Bullet && blocks[2u64].text == "Second item"
+    assert blocks[3u64].kind == MdKind.Paragraph && blocks[3u64].text == "Plain summary."
+    assert blocks[4u64].kind == MdKind.CodeBlock && blocks[4u64].lang == "rust"
+    assert blocks[4u64].text == "fn main() {}"
+}

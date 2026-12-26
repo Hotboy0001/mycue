@@ -18,6 +18,7 @@ pub mod cabi;
 pub mod capture_log;
 mod capture_thread;
 pub mod channel_state;
+pub mod deepgram_ws;
 mod fault_injection;
 pub mod license;
 pub mod microphone;

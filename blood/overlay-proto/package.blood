@@ -7,5 +7,6 @@ Package {
         Dep { name: "ui.app", source: .Blood, allow_ffi: true }
         Dep { name: "mycue_native", source: .Path { path: "../native-bridge" }, allow_ffi: true }
         Dep { name: "mycue_llm", source: .Path { path: "../llm-client" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "mycue_pipeline", source: .Path { path: "../pipeline" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
     ]
 }
