@@ -18,6 +18,10 @@ pub enum Msg {
     ToggleListening,
     ToggleMirrorGuard,
     ToggleVisible,
+    CycleProvider,
+    TranscribeRecent,
+    AskCurrent,
+    CancelAsk,
     PollTick,
     RefreshHw,
     NextSampleCue,
@@ -52,6 +56,18 @@ pub struct State {
     drag_cur_y0: f64 = 0.0,
     drag_win_x0: f32 = 0.0,
     drag_win_y0: f32 = 0.0,
+    providers: Vec<mycue_llm.ProviderInfo> = [],
+    provider_idx: u64 = 0u64,
+    llm_gen: u64 = 0u64,
+    llm_mode: u8 = 0u8,
+    llm_busy: bool = false,
+    llm_error: bool = false,
+    live_question: str = "",
+    has_live_question: bool = false,
+    bm25_doc_id: str = "",
+    bm25_context: str = "",
+    live_answer: str = "",
+    has_live_answer: bool = false,
 }
 
 priv fn effective_visible(s: State) -> bool {
@@ -82,6 +98,49 @@ priv fn sample_answer(idx: u8) -> str {
         1u8 => "TLS denetimi, sqlite-vec yerine vektör indeksi ve Windows ui.desktop bildirim/tray eksikleri ana risk başlıkları.",
         _ => "Defer hidden windows, strip idle polling timers, and run the core engine natively without multiple Chromium processes.",
     }
+}
+
+priv fn active_provider(s: State) -> Option<mycue_llm.ProviderInfo> {
+    if s.providers.is_empty() {
+        return .None
+    }
+    let idx = s.provider_idx % s.providers.len()
+    let p = s.providers[idx]
+    .Some(mycue_llm.ProviderInfo {
+        kind: p.kind,
+        label: p.label.clone(),
+        path: p.path.clone(),
+        available: p.available,
+    })
+}
+
+priv fn select_first_available_provider(mut s: State) {
+    let i = 0u64
+    while i < s.providers.len() {
+        if s.providers[i].available {
+            s.provider_idx = i
+            return
+        }
+        i = i + 1u64
+    }
+    s.provider_idx = 0u64
+}
+
+priv fn cycle_available_provider(mut s: State) {
+    let n = s.providers.len()
+    if n <= 1u64 {
+        return
+    }
+    let step = 1u64
+    while step <= n {
+        let cand = (s.provider_idx + step) % n
+        if s.providers[cand].available {
+            s.provider_idx = cand
+            return
+        }
+        step = step + 1u64
+    }
+    s.provider_idx = (s.provider_idx + 1u64) % n
 }
 
 priv fn refresh_hw(mut s: State) needs { mycue_native.MyCueNative } {
@@ -231,6 +290,44 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     }
     let meter_peak = if s.sys_peak > s.mic_peak { s.sys_peak } else { s.mic_peak }
 
+    let provider_lbl = match active_provider(s) {
+        .Some(p) => if p.available { p.label } else { "No AI" },
+        .None => "No AI",
+    }
+    let question_body = if s.has_live_question {
+        s.live_question
+    } else {
+        sample_question(s.sample_idx)
+    }
+    let q_badge = if !s.bm25_doc_id.is_empty() {
+        s.bm25_doc_id
+    } else {
+        "${cue_num} / 3"
+    }
+    let cue_heading = if s.llm_busy {
+        if s.llm_mode == 1u8 {
+            "TRANSCRIBING  ·  Deepgram nova-3"
+        } else {
+            "THINKING  ·  ${provider_lbl}"
+        }
+    } else if s.llm_error {
+        "ERROR  ·  ${provider_lbl}"
+    } else if s.has_live_answer {
+        "LIVE CUE  ·  ${provider_lbl}"
+    } else {
+        "SUGGESTED CUE"
+    }
+    let answer_body = if s.has_live_answer {
+        s.live_answer
+    } else if s.llm_busy {
+        if s.llm_mode == 1u8 {
+            "Running Deepgram nova-3 → 6 pilots → BM25…"
+        } else {
+            "Waiting for ${provider_lbl}…"
+        }
+    } else {
+        sample_answer(s.sample_idx)
+    }
     let cue_anim_st = v.style(cue_transition_style(ui.Style.plain(), s.motion_pref))
 
     v.col("root", ui.Box {
@@ -272,6 +369,56 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             }
             v.row("actions", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
                 listen_pill(mut v, s.listening, s.motion_pref, Msg.ToggleListening)
+                if s.listening && !s.llm_busy {
+                    pill_btn(
+                        mut v,
+                        "stt_btn",
+                        "STT",
+                        c_emerald_soft(),
+                        c_emerald_hover(),
+                        c_emerald_hover(),
+                        c_emerald(),
+                        c_emerald_border(),
+                        1.0,
+                        10.0,
+                        26.0,
+                        s.motion_pref,
+                        Msg.TranscribeRecent,
+                    )
+                }
+                if s.llm_busy {
+                    pill_btn(
+                        mut v,
+                        "ask_btn",
+                        "Cancel",
+                        c_amber_soft(),
+                        c_amber_hover(),
+                        c_amber_hover(),
+                        c_amber(),
+                        c_amber_border(),
+                        1.0,
+                        10.0,
+                        26.0,
+                        s.motion_pref,
+                        Msg.CancelAsk,
+                    )
+                } else {
+                    pill_btn(
+                        mut v,
+                        "ask_btn",
+                        "Ask",
+                        c_indigo_soft(),
+                        c_surface_hover(),
+                        c_surface_press(),
+                        c_text_primary(),
+                        c_indigo_border(),
+                        1.0,
+                        10.0,
+                        26.0,
+                        s.motion_pref,
+                        Msg.AskCurrent,
+                    )
+                }
                 pill_btn(
                     mut v,
                     "next_btn",
@@ -304,15 +451,29 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         }) { mut v =>
             v.col("q_${s.sample_idx}", ui.Box { w: .Fill, h: .Hug, gap: 4.0, style: cue_anim_st }) { mut v =>
                 v.row("q_hdr", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
-                    v.text("q_lbl", "QUESTION", meta_label_st)
-                    chip_badge(mut v, "cue_idx", "${cue_num} / 3", c_surface(), c_text_muted(), c_border_card(), .None)
+                    v.text("q_lbl", if s.has_live_question { "LIVE QUESTION" } else { "QUESTION" }, meta_label_st)
+                    chip_badge(mut v, "cue_idx", q_badge, c_surface(), c_text_muted(), c_border_card(), if !s.bm25_doc_id.is_empty() { .Some(c_emerald()) } else { .None })
                 }
-                v.text_box("q_body", sample_question(s.sample_idx), .Fill, .Hug, q_st)
+                v.text_box("q_body", question_body, .Fill, .Hug, q_st)
             }
             hairline_h(mut v, "card_div")
             v.col("a_${s.sample_idx}", ui.Box { w: .Fill, h: .Hug, gap: 4.0, style: cue_anim_st }) { mut v =>
-                v.text("a_lbl", "SUGGESTED CUE", meta_label_st)
-                v.text_box("a_body", sample_answer(s.sample_idx), .Fill, .Hug, a_st)
+                v.row("a_hdr", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                    v.text("a_lbl", cue_heading, if s.llm_error { footer_err_st } else { meta_label_st })
+                    v.row("prov_toggle", ui.Box { w: .Hug, h: .Hug, align: .Center }) { mut v =>
+                        chip_badge(
+                            mut v,
+                            "prov_badge",
+                            provider_lbl,
+            if s.llm_busy { c_indigo_soft() } else { c_surface() },
+            if s.llm_busy { c_text_primary() } else { c_text_muted() },
+            if s.llm_busy { c_indigo_border() } else { c_border_card() },
+            if s.llm_busy { .Some(c_indigo()) } else { .None },
+                        )
+                        v.on_click(Msg.CycleProvider)
+                    }
+                }
+                v.text_box("a_body", answer_body, .Fill, .Hug, if s.llm_error { footer_err_st } else { a_st })
             }
         }
 
@@ -380,6 +541,144 @@ priv fn toggle_listening(mut s: State) needs { mycue_native.MyCueNative } {
     }
 }
 
+priv fn extract_kv(output: str, key: str) -> str {
+    let prefix = "${key}="
+    for raw in output.split("\n") {
+        let line = raw.trim()
+        if line.starts_with(prefix) {
+            return line[prefix.len()..line.len()].trim().clone()
+        }
+        if line.contains(" ${prefix}") {
+            let parts = line.split(" ")
+            for tok in parts {
+                if tok.starts_with(prefix) {
+                    return tok[prefix.len()..tok.len()].trim().clone()
+                }
+            }
+        }
+    }
+    ""
+}
+
+priv fn start_stt_pipeline(mut s: State) needs { mycue_native.MyCueNative } {
+    let wav_path = "/tmp/mycue_recent.wav"
+    let saved = mycue_native.save_recent_wav(wav_path)
+    if saved <= 0i32 {
+        s.llm_error = true
+        s.has_live_answer = true
+        s.live_answer = "No mic audio buffered yet — click Listen and speak first."
+        return
+    }
+    let gen = mycue_native.llm_start("blood/pipeline/target/mycue_pipeline", "wav", wav_path, "")
+    if gen > 0u64 {
+        s.llm_gen = gen
+        s.llm_mode = 1u8
+        s.llm_busy = true
+        s.llm_error = false
+        s.has_live_answer = false
+        s.live_answer = ""
+    } else {
+        s.llm_busy = false
+        s.llm_error = true
+        s.has_live_answer = true
+        s.live_answer = "Failed to launch mycue_pipeline STT helper."
+    }
+}
+
+priv fn start_active_ask(mut s: State) needs { mycue_native.MyCueNative } {
+    if active_provider(s) is .Some(p) {
+        if !p.available {
+            s.llm_error = true
+            s.has_live_answer = true
+            s.live_answer = "No local AI CLI (codex/claude/gemini) or OPENAI_API_KEY found."
+            return
+        }
+        let q = if s.has_live_question { s.live_question } else { sample_question(s.sample_idx) }
+        let prompt = if !s.bm25_context.is_empty() {
+            "Context: ${s.bm25_context}\nReply concisely in 1-2 sentences in the same language as the question: ${q}"
+        } else {
+            "Reply concisely in 1-2 sentences in the same language as the question: ${q}"
+        }
+        let gen = match p.kind {
+            mycue_llm.ProviderKind.CodexCli => mycue_native.llm_start(p.path, "exec", "--skip-git-repo-check", prompt),
+            mycue_llm.ProviderKind.ClaudeCli => mycue_native.llm_start(p.path, "-p", prompt, ""),
+            mycue_llm.ProviderKind.GeminiCli => mycue_native.llm_start(p.path, "-p", prompt, ""),
+            mycue_llm.ProviderKind.Ollama => mycue_native.llm_start("blood/llm-client/target/mycue_llm", "sse", "http://127.0.0.1:11434/api/chat", q),
+            mycue_llm.ProviderKind.OpenAiHttps => mycue_native.llm_start("blood/llm-client/target/mycue_llm", "sse", "https://api.openai.com/v1/chat/completions", q),
+        }
+        if gen > 0u64 {
+            s.llm_gen = gen
+            s.llm_mode = 0u8
+            s.llm_busy = true
+            s.llm_error = false
+            s.has_live_answer = false
+            s.live_answer = ""
+        } else {
+            s.llm_busy = false
+            s.llm_error = true
+            s.has_live_answer = true
+            s.live_answer = "Failed to launch ${p.label}"
+        }
+    } else {
+        s.llm_error = true
+        s.has_live_answer = true
+        s.live_answer = "No AI provider detected."
+    }
+}
+
+priv fn poll_active_llm(mut s: State) needs { mycue_native.MyCueNative } {
+    if !s.llm_busy || s.llm_gen == 0u64 {
+        return
+    }
+    let reads = 0i32
+    while reads < 8i32 {
+        let (rc, chunk) = mycue_native.llm_poll(s.llm_gen)
+        if rc > 0i32 {
+            if s.has_live_answer {
+                s.live_answer = "${s.live_answer}${chunk}"
+            } else {
+                s.live_answer = move chunk
+                s.has_live_answer = true
+            }
+            reads = reads + 1i32
+        } else if rc == -1i32 {
+            s.llm_busy = false
+            s.llm_error = false
+            if s.llm_mode == 1u8 {
+                let raw = s.live_answer
+                let tr = extract_kv(raw, "transcript")
+                let doc = extract_kv(raw, "top_doc")
+                let ctx = extract_kv(raw, "context")
+                if !tr.is_empty() {
+                    s.live_question = move tr
+                    s.has_live_question = true
+                    s.bm25_doc_id = move doc
+                    s.bm25_context = move ctx
+                    s.llm_mode = 0u8
+                    s.has_live_answer = false
+                    s.live_answer = ""
+                } else {
+                    s.llm_mode = 0u8
+                    s.has_live_answer = true
+                    s.live_answer = "No speech detected in the last recording."
+                }
+            }
+            break
+        } else if rc == -2i32 {
+            s.llm_busy = false
+            s.llm_error = true
+            s.llm_mode = 0u8
+            if !s.has_live_answer {
+                s.has_live_answer = true
+                s.live_answer = "Provider request failed or was cancelled."
+            }
+            break
+        } else {
+            break
+        }
+    }
+}
+
 pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { mycue_native.MyCueNative } {
     match move msg {
         Msg.ToggleStealth => {
@@ -405,6 +704,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { mycue_nat
             } else if hk == 2i32 {
                 toggle_listening(mut s)
             }
+            poll_active_llm(mut s)
             if s.listening {
                 let (n, peak) = mycue_native.poll_mic_peak(1024u64)
                 if n >= 0i32 {
@@ -426,11 +726,44 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { mycue_nat
         Msg.RefreshHw => {
             refresh_hw(mut s)
         },
-        Msg.NextSampleCue => { s.sample_idx = (s.sample_idx + 1u8) % 3u8 },
+        Msg.CycleProvider => {
+            cycle_available_provider(mut s)
+        },
+        Msg.TranscribeRecent => {
+            start_stt_pipeline(mut s)
+        },
+        Msg.AskCurrent => {
+            start_active_ask(mut s)
+        },
+        Msg.CancelAsk => {
+            if s.llm_gen > 0u64 {
+                let _ = mycue_native.llm_cancel(s.llm_gen)
+            }
+            s.llm_busy = false
+            s.llm_mode = 0u8
+        },
+        Msg.NextSampleCue => {
+            if s.llm_busy && s.llm_gen > 0u64 {
+                let _ = mycue_native.llm_cancel(s.llm_gen)
+            }
+            s.sample_idx = (s.sample_idx + 1u8) % 3u8
+            s.llm_busy = false
+            s.llm_mode = 0u8
+            s.llm_error = false
+            s.has_live_answer = false
+            s.live_answer = ""
+            s.has_live_question = false
+            s.live_question = ""
+            s.bm25_doc_id = ""
+            s.bm25_context = ""
+        },
         Msg.DragStart => { s.dragging = true },
         Msg.DragMove => {},
         Msg.DragEnd => { s.dragging = false },
         Msg.Quit => {
+            if s.llm_busy && s.llm_gen > 0u64 {
+                let _ = mycue_native.llm_cancel(s.llm_gen)
+            }
             if s.listening {
                 let _ = mycue_native.stop_mic()
                 let _ = mycue_native.stop_system_audio()
@@ -469,19 +802,29 @@ priv fn sync_dock_icon(mut r: ui.app.Runner<ui.app.Main, Msg>, visible: bool) ne
     }
 }
 
-pub fn run_floating(move state: State) -> u8 needs { ui.WindowHost, mycue_native.MyCueNative } {
+pub fn run_floating(move state: State) -> u8 needs {
+    ui.WindowHost,
+    mycue_native.MyCueNative,
+    std.sys.Fs,
+    std.sys.Env,
+} {
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
     defer r.close()
     defer {
+        let _ = mycue_native.llm_cancel(0u64)
         let _ = mycue_native.stop_mic()
         let _ = mycue_native.stop_system_audio()
         let _ = mycue_native.stop_hotkeys()
     }
     let s = move state
     refresh_hw(mut s)
+    s.providers = mycue_llm.detect_providers()
+    select_first_available_provider(mut s)
+
     let opened = false
     let last_dock_visible = true
     let clean = true
+    let exit_code = 0u8
     defer { if !clean { r.abort_turn() } }
 
     while !r.should_exit() {
@@ -498,7 +841,7 @@ pub fn run_floating(move state: State) -> u8 needs { ui.WindowHost, mycue_native
         )
         r.reconcile_windows()
         if !opened {
-            if !r.is_open(ui.app.MAIN) { clean = true; return 2u8 }
+            if !r.is_open(ui.app.MAIN) { clean = true; exit_code = 2u8; break }
             opened = true
             let _ = mycue_native.start_hotkeys()
             let want_dock = !s.stealth
@@ -512,11 +855,12 @@ pub fn run_floating(move state: State) -> u8 needs { ui.WindowHost, mycue_native
             }
         }
         let pump = r.begin_pre_shell()
+        let quit_now = false
         loop {
             match move pump {
                 .Done => {
                     if r.is_post_route() { break }
-                    if r.check_quit_after_step() { clean = true; return 0u8 }
+                    if r.check_quit_after_step() { clean = true; quit_now = true; break }
                     let qp = r.maybe_queue_quit()
                     if !(qp is .Done) {
                         pump = move qp
@@ -579,9 +923,10 @@ pub fn run_floating(move state: State) -> u8 needs { ui.WindowHost, mycue_native
                 }
             }
         }
+        if quit_now { break }
         clean = true
     }
-    0u8
+    exit_code
 }
 
 priv fn arg_value(flag: str) -> Option<str> needs { std.sys.Env } {
@@ -650,21 +995,20 @@ pub fn main() -> u8 {
             ui.MotionPref.Full
         }
         let s = State { stealth, motion_pref, mirror_guard: has_flag("--mirror-guard") }
-        if has_flag("--live") {
-            refresh_hw(mut s)
-            s.listening = true
-            s.sample_rate = 48000u32
-            s.mic_peak = 10400i32
-            s.mic_samples = 512i32
-            s.sample_idx = 1u8
-        }
-        if has_flag("--mirror") {
-            s.mirrored = true
-        }
         if arg_value("--snapshot") is .Some(snap_path) {
-            if !has_flag("--live") {
-                refresh_hw(mut s)
+            s.providers = mycue_llm.detect_providers()
+            select_first_available_provider(mut s)
+            if has_flag("--live") {
+                s.listening = true
+                s.sample_rate = 48000u32
+                s.mic_peak = 10400i32
+                s.mic_samples = 512i32
+                s.sample_idx = 1u8
             }
+            if has_flag("--mirror") {
+                s.mirrored = true
+            }
+            refresh_hw(mut s)
             let code = try {
                 render_snapshot(snap_path, move s)?
             } catch {

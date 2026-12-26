@@ -1,0 +1,179 @@
+// Deterministic Auto Answer state machine in Blood.
+//
+// Core port of `electron/services/autoAnswer/index.ts`:
+//   - Heuristic pre-filter (rejects short fragments & backchannels)
+//   - Deduplication & cooldown
+//   - User barge-in cancellation
+//   - Generation fencing (stale deltas cannot overwrite newer cues)
+
+namespace mycue_llm
+
+@derive(Copy, Eq, Show)
+pub enum AutoPhase {
+    Idle,
+    Triggered,
+    Streaming,
+    Settled,
+}
+
+pub struct AutoAnswerState {
+    pub phase: AutoPhase = AutoPhase.Idle,
+    pub generation: u64 = 0u64,
+    pub last_trigger_ms: i64 = -1_000_000i64,
+    pub cooldown_ms: i64 = 2500i64,
+    pub last_norm: str = "",
+    pub active_question: str = "",
+    pub active_answer: str = "",
+}
+
+pub fn AutoAnswerState.new() -> AutoAnswerState {
+    AutoAnswerState {}
+}
+
+priv fn normalize_dedup(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let prev_space = true
+    let pos = 0u64
+    let len = text.len()
+    while pos < len {
+        let dec = std.text.decode_char(text, pos)
+        if dec.len == 0u64 { break }
+        let c = dec.c
+        if std.text.is_alphanumeric(c) {
+            if c >= 65u32 && c <= 90u32 {
+                std.bytes.Bytes.push_byte(mut out, (c + 32u32).to_u8())
+            } else {
+                std.bytes.Bytes.push_str_range(mut out, text, pos, dec.len)
+            }
+            prev_space = false
+        } else if !prev_space {
+            std.bytes.Bytes.push_byte(mut out, 32u8)
+            prev_space = true
+        }
+        pos = pos + dec.len
+    }
+    std.bytes.Bytes.into_str_lossy(move out).trim().clone()
+}
+
+priv fn is_backchannel(norm: str) -> bool {
+    match norm {
+        "yeah" | "yes" | "yep" | "okay" | "ok" | "right" | "sure"
+        | "uh huh" | "mm hmm" | "got it" | "makes sense" | "cool"
+        | "great" | "thanks" | "thank you" | "hello" | "hi" | "hey"
+        | "sounds good" | "alright" | "nice" | "i see" | "evet" | "tamam" => true,
+        _ => false,
+    }
+}
+
+priv fn word_count(s: str) -> u64 {
+    let count = 0u64
+    let in_word = false
+    let pos = 0u64
+    let len = s.len()
+    while pos < len {
+        let dec = std.text.decode_char(s, pos)
+        if dec.len == 0u64 { break }
+        if std.text.is_whitespace(dec.c) {
+            in_word = false
+        } else if !in_word {
+            count = count + 1u64
+            in_word = true
+        }
+        pos = pos + dec.len
+    }
+    count
+}
+
+priv fn is_question_like(trimmed: str, norm: str) -> bool {
+    if trimmed.ends_with("?") {
+        return true
+    }
+    norm.starts_with("what ") || norm.starts_with("why ") || norm.starts_with("how ")
+        || norm.starts_with("when ") || norm.starts_with("where ") || norm.starts_with("who ")
+        || norm.starts_with("can you ") || norm.starts_with("could you ") || norm.starts_with("would you ")
+        || norm.starts_with("walk me ") || norm.starts_with("explain ") || norm.starts_with("tell me ")
+        || norm.starts_with("nasıl ") || norm.starts_with("neden ") || norm.starts_with("hangi ")
+}
+
+/// Evaluates an interviewer final turn. Returns `.Some(generation)` when a new
+/// Auto Answer request should start, or `.None` when suppressed.
+pub fn AutoAnswerState.on_interviewer_final(mut s: AutoAnswerState, text: str, now_ms: i64) -> Option<u64> {
+    let trimmed = text.trim()
+    if trimmed.len() < 14u64 {
+        return .None
+    }
+    let norm = normalize_dedup(trimmed)
+    if norm.is_empty() || is_backchannel(norm) || word_count(norm) < 3u64 {
+        return .None
+    }
+    if !is_question_like(trimmed, norm) {
+        return .None
+    }
+    if norm == s.last_norm {
+        return .None
+    }
+    if now_ms - s.last_trigger_ms < s.cooldown_ms {
+        return .None
+    }
+    s.generation = s.generation + 1u64
+    s.phase = AutoPhase.Triggered
+    s.last_trigger_ms = now_ms
+    s.last_norm = move norm
+    s.active_question = trimmed.clone()
+    s.active_answer = ""
+    .Some(s.generation)
+}
+
+/// User started speaking — cancels any in-flight answer cleanly (barge-in).
+pub fn AutoAnswerState.on_user_barge_in(mut s: AutoAnswerState) {
+    if s.phase == AutoPhase.Triggered || s.phase == AutoPhase.Streaming {
+        s.generation = s.generation + 1u64
+        s.phase = AutoPhase.Idle
+    }
+}
+
+/// Appends a streamed token delta only if its generation is still current.
+pub fn AutoAnswerState.on_delta(mut s: AutoAnswerState, gen: u64, delta: str) -> bool {
+    if gen != s.generation {
+        return false
+    }
+    s.phase = AutoPhase.Streaming
+    s.active_answer = "${s.active_answer}${delta}"
+    true
+}
+
+pub fn AutoAnswerState.on_complete(mut s: AutoAnswerState, gen: u64) -> bool {
+    if gen != s.generation {
+        return false
+    }
+    s.phase = AutoPhase.Settled
+    true
+}
+
+pub fn AutoAnswerState.cancel(mut s: AutoAnswerState) {
+    s.generation = s.generation + 1u64
+    s.phase = AutoPhase.Idle
+}
+
+test "auto answer trigger, dedup, cooldown, barge-in, and generation fencing" {
+    let st = AutoAnswerState.new()
+    assert st.on_interviewer_final("okay thanks", 1000i64) is .None
+    assert st.on_interviewer_final("How does your audio cache work?", 2000i64) is .Some(1u64)
+    // Duplicate suppressed
+    assert st.on_interviewer_final("how does your audio cache work", 9000i64) is .None
+    // Cooldown suppressed
+    assert st.on_interviewer_final("What is your latency target?", 3000i64) is .None
+    // Delta accepted for current generation
+    assert st.on_delta(1u64, "Ring buffer ")
+    assert st.phase == AutoPhase.Streaming
+    // Stale delta rejected
+    assert !st.on_delta(99u64, "bad")
+    // Barge-in bumps generation and cancels
+    st.on_user_barge_in()
+    assert st.phase == AutoPhase.Idle
+    assert !st.on_delta(1u64, "late token")
+    // After cooldown, new question triggers generation 3
+    assert st.on_interviewer_final("What is your latency target?", 5000i64) is .Some(3u64)
+    assert st.on_complete(3u64)
+    assert st.phase == AutoPhase.Settled
+}

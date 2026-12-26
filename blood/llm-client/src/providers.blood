@@ -1,0 +1,194 @@
+// Local AI CLI / app discovery and safe subprocess invocation (no shell).
+//
+// Detects `codex`, `claude`, `gemini`, `ollama`, and BYOK env presence
+// (`OPENAI_API_KEY`, `DEEPGRAM_API_KEY`) without ever exposing secret values.
+
+namespace mycue_llm
+
+@derive(Copy, Eq, Show)
+pub enum ProviderKind {
+    CodexCli,
+    ClaudeCli,
+    GeminiCli,
+    Ollama,
+    OpenAiHttps,
+}
+
+pub struct ProviderInfo {
+    pub kind: ProviderKind,
+    pub label: str,
+    pub path: str,
+    pub available: bool,
+}
+
+pub fn ProviderKind.label(k: ProviderKind) -> str {
+    match k {
+        ProviderKind.CodexCli => "Codex",
+        ProviderKind.ClaudeCli => "Claude",
+        ProviderKind.GeminiCli => "Gemini",
+        ProviderKind.Ollama => "Ollama",
+        ProviderKind.OpenAiHttps => "OpenAI API",
+    }
+}
+
+priv fn file_exists(path: str) -> bool needs { std.sys.Fs } {
+    try {
+        let _st = std.sys.Fs.lstat(path)?
+        true
+    } catch {
+        _ => false
+    }
+}
+
+priv fn find_binary(name: str, home: str, path_env: str) -> Option<str> needs { std.sys.Fs } {
+    if !path_env.is_empty() {
+        let sep = if std.os.target_os() == 2u8 { ";" } else { ":" }
+        for dir in path_env.split(sep) {
+            let d = dir.trim()
+            if !d.is_empty() {
+                let cand = "${d}/${name}"
+                if file_exists(cand) {
+                    return .Some(cand)
+                }
+            }
+        }
+    }
+    if !home.is_empty() {
+        let local = "${home}/.local/bin/${name}"
+        if file_exists(local) { return .Some(local) }
+    }
+    let hb = "/opt/homebrew/bin/${name}"
+    if file_exists(hb) { return .Some(hb) }
+    let usr = "/usr/local/bin/${name}"
+    if file_exists(usr) { return .Some(usr) }
+    .None
+}
+
+priv fn push_cli_provider(mut out: Vec<ProviderInfo>, kind: ProviderKind, move found: Option<str>) {
+    match move found {
+        .Some(p) => out.push(ProviderInfo { kind, label: kind.label(), path: move p, available: true }),
+        .None => out.push(ProviderInfo { kind, label: kind.label(), path: "", available: false }),
+    }
+}
+
+/// Discovers installed AI CLIs and BYOK env presence (never returns API key values).
+pub fn detect_providers() -> Vec<ProviderInfo> needs { std.sys.Fs, std.sys.Env } {
+    let home = std.sys.Env.var_non_empty("HOME") ?? ""
+    let path_env = std.sys.Env.var_non_empty("PATH") ?? ""
+    let out: Vec<ProviderInfo> = []
+
+    push_cli_provider(mut out, ProviderKind.CodexCli, move find_binary("codex", home, path_env))
+    push_cli_provider(mut out, ProviderKind.ClaudeCli, move find_binary("claude", home, path_env))
+    push_cli_provider(mut out, ProviderKind.GeminiCli, move find_binary("gemini", home, path_env))
+    push_cli_provider(mut out, ProviderKind.Ollama, move find_binary("ollama", home, path_env))
+
+    let has_openai_key = has_env_or_dotenv("OPENAI_API_KEY")
+    out.push(ProviderInfo {
+        kind: ProviderKind.OpenAiHttps,
+        label: ProviderKind.OpenAiHttps.label(),
+        path: "https://api.openai.com/v1/chat/completions",
+        available: has_openai_key,
+    })
+
+    out
+}
+
+pub fn has_deepgram_key() -> bool needs { std.sys.Env, std.sys.Fs } {
+    has_env_or_dotenv("DEEPGRAM_API_KEY")
+}
+
+pub fn build_cli_args(kind: ProviderKind, prompt: str) -> Vec<str> {
+    let args: Vec<str> = []
+    match kind {
+        ProviderKind.CodexCli => {
+            args.push("exec")
+            args.push("--skip-git-repo-check")
+            args.push(prompt.clone())
+        },
+        ProviderKind.ClaudeCli => {
+            args.push("-p")
+            args.push(prompt.clone())
+        },
+        ProviderKind.GeminiCli => {
+            args.push("-p")
+            args.push(prompt.clone())
+        },
+        _ => {},
+    }
+    args
+}
+
+/// Runs a local AI CLI non-interactively via argv array (never through a shell).
+/// Fails with a human-readable error message without echoing credentials.
+pub fn run_cli_prompt(
+    kind: ProviderKind,
+    bin_path: str,
+    prompt: str,
+    timeout_ms: u64,
+) -> Result<str, str> needs { std.sys.Process } {
+    let args = build_cli_args(kind, prompt)
+    if args.is_empty() || bin_path.is_empty() {
+        return .Err("Provider is not a runnable local CLI")
+    }
+    let cmd = std.sys.Command {
+        program: bin_path.clone(),
+        args: move args,
+        cwd: "",
+        env: .None,
+        stdout: std.sys.Stream.Capture,
+        stderr: std.sys.Stream.Capture,
+        timeout_ns: timeout_ms * 1_000_000u64,
+        raw_win_args: .None,
+    }
+    try {
+        let out = std.sys.Process.run(cmd)?
+        if out.timed_out {
+            return .Err("${kind.label()} timed out after ${timeout_ms / 1000u64}s")
+        }
+        let text = out.stdout.trim()
+        if text.is_empty() {
+            let err_t = out.stderr.trim()
+            if err_t.is_empty() {
+                return .Err("${kind.label()} returned empty output")
+            }
+            return .Err("${kind.label()}: ${err_t}")
+        }
+        .Ok(text.clone())
+    } catch {
+        std.sys.Nonzero { output, .. } => {
+            let e = output.stderr.trim()
+            if e.is_empty() {
+                .Err("${kind.label()} exited with non-zero status")
+            } else {
+                .Err("${kind.label()}: ${e}")
+            }
+        }
+        std.sys.IoError { .. } => {
+            .Err("${kind.label()} failed to launch or timed out")
+        }
+    }
+}
+
+test "cli arg builders avoid shell strings" {
+    let cx = build_cli_args(ProviderKind.CodexCli, "hello; rm -rf /")
+    assert cx.len() == 3u64
+    assert cx[0u64] == "exec"
+    assert cx[1u64] == "--skip-git-repo-check"
+    assert cx[2u64] == "hello; rm -rf /"
+    let cl = build_cli_args(ProviderKind.ClaudeCli, "hi")
+    assert cl.len() == 2u64 && cl[0u64] == "-p"
+    let gm = build_cli_args(ProviderKind.GeminiCli, "hi")
+    assert gm.len() == 2u64 && gm[0u64] == "-p"
+}
+
+test "detect_providers discovers host AI tools without crashing" {
+    provide { std.sys.Host } {
+        let list = detect_providers()
+        assert list.len() == 5u64
+        assert list[0u64].kind == ProviderKind.CodexCli
+        assert list[1u64].kind == ProviderKind.ClaudeCli
+        assert list[2u64].kind == ProviderKind.GeminiCli
+        assert list[3u64].kind == ProviderKind.Ollama
+        assert list[4u64].kind == ProviderKind.OpenAiHttps
+    }
+}

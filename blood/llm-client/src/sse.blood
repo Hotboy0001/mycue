@@ -1,0 +1,238 @@
+// Pure SSE / NDJSON & STT response parsers for MyCue's Blood LLM client.
+//
+// Zero `unsafe`, zero network I/O. Handles arbitrary chunk splits across line
+// boundaries, CRLF/LF, keepalive comments, `data: [DONE]`, malformed JSON,
+// and UTF-8 Turkish/CJK tokens cleanly.
+
+namespace mycue_llm
+
+pub struct SseParser {
+    pending: std.bytes.Bytes,
+    done: bool = false,
+}
+
+pub fn SseParser.new() -> SseParser {
+    SseParser { pending: std.bytes.Bytes.new(), done: false }
+}
+
+pub fn SseParser.is_done(p: SseParser) -> bool {
+    p.done
+}
+
+/// Appends raw response bytes, parses every complete line, and returns extracted
+/// text deltas in order. Incomplete trailing lines stay buffered until the next chunk.
+pub fn SseParser.push_bytes(mut p: SseParser, chunk: [u8]) -> Vec<str> {
+    let out: Vec<str> = []
+    if p.done || chunk.len == 0u64 {
+        return out
+    }
+    std.bytes.Bytes.push_bytes(mut p.pending, chunk)
+    let buf_len = std.bytes.Bytes.len(p.pending)
+    let start = 0u64
+    let i = 0u64
+    while i < buf_len {
+        if std.bytes.Bytes.byte(p.pending, i) == 10u8 {
+            let line_end = if i > start && std.bytes.Bytes.byte(p.pending, i - 1u64) == 13u8 { i - 1u64 } else { i }
+            let line_b = std.bytes.Bytes.new()
+            let k = start
+            while k < line_end {
+                std.bytes.Bytes.push_byte(mut line_b, std.bytes.Bytes.byte(p.pending, k))
+                k = k + 1u64
+            }
+            let line = std.bytes.Bytes.into_str_lossy(move line_b)
+            if p.process_line(line) is .Some(delta) {
+                out.push(move delta)
+            }
+            start = i + 1u64
+            if p.done {
+                break
+            }
+        }
+        i = i + 1u64
+    }
+    if p.done {
+        std.bytes.Bytes.clear(mut p.pending)
+    } else if start > 0u64 {
+        std.bytes.Bytes.consume(mut p.pending, start)
+    }
+    out
+}
+
+/// Flushes any remaining unterminated final line when the stream reaches EOF.
+pub fn SseParser.finish(mut p: SseParser) -> Vec<str> {
+    let out: Vec<str> = []
+    if p.done || std.bytes.Bytes.is_empty(p.pending) {
+        return out
+    }
+    let rem = std.mem.replace(mut p.pending, std.bytes.Bytes.new())
+    let line = std.bytes.Bytes.into_str_lossy(move rem)
+    if p.process_line(line) is .Some(delta) {
+        out.push(move delta)
+    }
+    out
+}
+
+priv fn SseParser.process_line(mut p: SseParser, raw: str) -> Option<str> {
+    let line = raw.trim()
+    if line.is_empty() || line.starts_with(":") {
+        return .None
+    }
+    let payload = if line.starts_with("data:") {
+        line[5u64..line.len()].trim()
+    } else if line.starts_with("{") {
+        // Supports Ollama NDJSON lines without `data:` prefix.
+        line
+    } else {
+        return .None
+    }
+    if payload.is_empty() {
+        return .None
+    }
+    if payload == "[DONE]" {
+        p.done = true
+        return .None
+    }
+    extract_delta_text(payload)
+}
+
+/// Extracts streamed text delta from OpenAI Chat Completions, OpenAI Responses,
+/// Anthropic Messages, Gemini generateContent, or Ollama NDJSON JSON payloads.
+pub fn extract_delta_text(payload: str) -> Option<str> {
+    let parsed = try { std.json.Value.parse(payload)? } catch { _ => { return .None } }
+    // 1. OpenAI Chat Completions: choices[0].delta.content or choices[0].message.content
+    if parsed.get_view("choices") is .Some(choices) {
+        if choices.at_view(0u64) is .Some(c0) {
+            if c0.get_view("delta") is .Some(delta) {
+                if delta.get_view("content") is .Some(cv) {
+                    if cv.as_str() is .Some(t) {
+                        if !t.is_empty() { return .Some(t.clone()) }
+                    }
+                }
+            }
+            if c0.get_view("message") is .Some(msg) {
+                if msg.get_view("content") is .Some(cv) {
+                    if cv.as_str() is .Some(t) {
+                        if !t.is_empty() { return .Some(t.clone()) }
+                    }
+                }
+            }
+        }
+    }
+    // 2. Anthropic content_block_delta: delta.text (or OpenAI Responses: delta string)
+    if parsed.get_view("delta") is .Some(dv) {
+        if dv.as_str() is .Some(t) {
+            if !t.is_empty() { return .Some(t.clone()) }
+        }
+        if dv.get_view("text") is .Some(tv) {
+            if tv.as_str() is .Some(t) {
+                if !t.is_empty() { return .Some(t.clone()) }
+            }
+        }
+    }
+    // 3. Gemini: candidates[0].content.parts[0].text
+    if parsed.get_view("candidates") is .Some(cands) {
+        if cands.at_view(0u64) is .Some(c0) {
+            if c0.get_view("content") is .Some(content) {
+                if content.get_view("parts") is .Some(parts) {
+                    if parts.at_view(0u64) is .Some(p0) {
+                        if p0.get_view("text") is .Some(tv) {
+                            if tv.as_str() is .Some(t) {
+                                if !t.is_empty() { return .Some(t.clone()) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // 4. Ollama NDJSON: message.content or response
+    if parsed.get_view("message") is .Some(msg) {
+        if msg.get_view("content") is .Some(cv) {
+            if cv.as_str() is .Some(t) {
+                if !t.is_empty() { return .Some(t.clone()) }
+            }
+        }
+    }
+    if parsed.get_view("response") is .Some(rv) {
+        if rv.as_str() is .Some(t) {
+            if !t.is_empty() { return .Some(t.clone()) }
+        }
+    }
+    .None
+}
+
+/// Extracts transcript text from Deepgram `/v1/listen` JSON response.
+pub fn extract_deepgram_transcript(payload: str) -> Option<str> {
+    let parsed = try { std.json.Value.parse(payload)? } catch { _ => { return .None } }
+    if parsed.get_view("results") is .Some(res) {
+        if res.get_view("channels") is .Some(chs) {
+            if chs.at_view(0u64) is .Some(ch0) {
+                if ch0.get_view("alternatives") is .Some(alts) {
+                    if alts.at_view(0u64) is .Some(a0) {
+                        if a0.get_view("transcript") is .Some(tv) {
+                            if tv.as_str() is .Some(t) {
+                                return .Some(t.clone())
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    .None
+}
+
+/// Extracts transcript text from OpenAI `/v1/audio/transcriptions` JSON response.
+pub fn extract_openai_whisper_text(payload: str) -> Option<str> {
+    let parsed = try { std.json.Value.parse(payload)? } catch { _ => { return .None } }
+    if parsed.get_view("text") is .Some(tv) {
+        if tv.as_str() is .Some(t) {
+            return .Some(t.clone())
+        }
+    }
+    .None
+}
+
+/// Safely builds an OpenAI-compatible `/v1/chat/completions` JSON request body.
+pub fn build_openai_chat_body(model: str, system_prompt: str, user_question: str, stream: bool) -> str {
+    let sys_msg = std.json.object()
+    sys_msg.push("role", std.json.Value.Str { value: "system" })
+    sys_msg.push("content", std.json.Value.Str { value: system_prompt.clone() })
+    let usr_msg = std.json.object()
+    usr_msg.push("role", std.json.Value.Str { value: "user" })
+    usr_msg.push("content", std.json.Value.Str { value: user_question.clone() })
+    let msgs: buf<std.json.Value> = std.buf.new()
+    std.buf.push(mut msgs, sys_msg.finish())
+    std.buf.push(mut msgs, usr_msg.finish())
+    let root = std.json.object()
+    root.push("model", std.json.Value.Str { value: model.clone() })
+    root.push("stream", std.json.Value.Bool { value: stream })
+    root.push("messages", std.json.Value.List { items: move msgs })
+    root.finish().encode()
+}
+
+test "sse parser handles split chunks, keepalives, Turkish UTF-8, and DONE" {
+    let p = SseParser.new()
+    let d1 = p.push_bytes(": keepalive\r\ndata: {\"choices\":[{\"delta\":{\"con")
+    assert d1.len() == 0u64
+    let d2 = p.push_bytes("tent\":\"İyi \"}}]}\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"cevap!\"}}]}\n")
+    assert d2.len() == 2u64
+    assert d2[0u64] == "İyi "
+    assert d2[1u64] == "cevap!"
+    let d3 = p.push_bytes("data: [DONE]\n")
+    assert d3.len() == 0u64
+    assert p.is_done()
+    assert extract_delta_text("{\"delta\":{\"text\":\"Claude\"}}") is .Some("Claude")
+    assert extract_delta_text("{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Gemini\"}]}}]}") is .Some("Gemini")
+    assert extract_delta_text("{\"message\":{\"content\":\"Ollama\"}}") is .Some("Ollama")
+    assert extract_delta_text("{bad json") is .None
+}
+
+test "stt parsers and openai chat body builder" {
+    let dg = "{\"results\":{\"channels\":[{\"alternatives\":[{\"transcript\":\"Merhaba dünya\"}]}]}}"
+    assert extract_deepgram_transcript(dg) is .Some("Merhaba dünya")
+    assert extract_openai_whisper_text("{\"text\":\"Hello team\"}") is .Some("Hello team")
+    let body = build_openai_chat_body("gpt-4o-mini", "Be concise.", "Quote \"hi\"?", true)
+    let parsed = std.json.Value.parse(body)?
+    assert parsed.get_view("stream") is .Some(std.json.Value.Bool { value: true })
+}

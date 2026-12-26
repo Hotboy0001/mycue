@@ -1,0 +1,190 @@
+// Deepgram REST STT client & WAV PCM encoder over Blood `http` + `http.tls`.
+//
+// Reads `DEEPGRAM_API_KEY` from process env or a local gitignored `.env` file
+// (bounded read, zero logging of secret values).
+
+namespace mycue_llm
+
+priv fn push_u16_le(mut out: Vec<u8>, v: u32) {
+    out.push((v & 255u32).to_u8())
+    out.push(((v >> 8u32) & 255u32).to_u8())
+}
+
+priv fn push_u32_le(mut out: Vec<u8>, v: u32) {
+    out.push((v & 255u32).to_u8())
+    out.push(((v >> 8u32) & 255u32).to_u8())
+    out.push(((v >> 16u32) & 255u32).to_u8())
+    out.push(((v >> 24u32) & 255u32).to_u8())
+}
+
+/// Wraps mono 16-bit signed linear PCM samples into a canonical 44-byte RIFF/WAVE payload.
+pub fn encode_wav_mono_i16(samples: [i16], sample_rate: u32) -> Vec<u8> {
+    let data_bytes = (samples.len * 2u64).to_u32()
+    let byte_rate = sample_rate * 2u32
+    let out: Vec<u8> = []
+    // "RIFF"
+    out.push(82u8); out.push(73u8); out.push(70u8); out.push(70u8)
+    push_u32_le(mut out, 36u32 + data_bytes)
+    // "WAVE"
+    out.push(87u8); out.push(65u8); out.push(86u8); out.push(69u8)
+    // "fmt "
+    out.push(102u8); out.push(109u8); out.push(116u8); out.push(32u8)
+    push_u32_le(mut out, 16u32)
+    push_u16_le(mut out, 1u32)          // PCM format
+    push_u16_le(mut out, 1u32)          // mono
+    push_u32_le(mut out, sample_rate)
+    push_u32_le(mut out, byte_rate)
+    push_u16_le(mut out, 2u32)          // block align
+    push_u16_le(mut out, 16u32)         // bits per sample
+    // "data"
+    out.push(100u8); out.push(97u8); out.push(116u8); out.push(97u8)
+    push_u32_le(mut out, data_bytes)
+    let i = 0u64
+    while i < samples.len {
+        let s = samples[i].to_i32()
+        let u = if s < 0i32 { (s + 65536i32).to_u32() } else { s.to_u32() }
+        push_u16_le(mut out, u)
+        i = i + 1u64
+    }
+    out
+}
+
+priv fn parse_dotenv_value(content: str, target_key: str) -> Option<str> {
+    let prefix = "${target_key}="
+    for raw_line in content.split("\n") {
+        let line = raw_line.trim()
+        if line.is_empty() || line.starts_with("#") {
+            continue
+        }
+        if line.starts_with(prefix) {
+            let v = line[prefix.len()..line.len()].trim()
+            if v.len() >= 2u64 && ((v.starts_with("\"") && v.ends_with("\"")) || (v.starts_with("'") && v.ends_with("'"))) {
+                let inner = v[1u64..(v.len() - 1u64)].trim()
+                if !inner.is_empty() { return .Some(inner.clone()) }
+            } else if !v.is_empty() {
+                return .Some(v.clone())
+            }
+        }
+    }
+    .None
+}
+
+/// Builds ordered `.env` search paths for local dev and user config dirs.
+priv fn dotenv_candidates() -> Vec<str> needs { std.sys.Env } {
+    let out: Vec<str> = [".env", "../.env"]
+    if std.os.target_os() == 2u8 {
+        if std.sys.Env.var_non_empty("APPDATA") is .Some(appdata) {
+            out.push("${appdata}\\mycue\\.env")
+        }
+    } else {
+        if std.sys.Env.var_non_empty("XDG_CONFIG_HOME") is .Some(xdg) {
+            out.push("${xdg}/mycue/.env")
+        }
+        if std.sys.Env.var_non_empty("HOME") is .Some(home) {
+            out.push("${home}/.config/mycue/.env")
+        }
+    }
+    out
+}
+
+/// Reads an env var, falling back to `.env`, `../.env`, or user config `.env`
+/// (`~/.config/mycue/.env` on Unix, `%APPDATA%\mycue\.env` on Windows). Never logs values.
+pub fn load_env_or_dotenv(name: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    if std.sys.Env.var_non_empty(name) is .Some(v) {
+        return .Some(v)
+    }
+    let paths = dotenv_candidates()
+    let i = 0u64
+    while i < paths.len() {
+        let raw = try { std.sys.Fs.read_regular_bounded(paths[i], 65_536u64)? } catch {
+            _ => {
+                i = i + 1u64
+                continue
+            }
+        }
+        let txt = std.bytes.Bytes.into_str_lossy(move raw)
+        let found = parse_dotenv_value(txt, name)
+        std.text.zeroize(mut txt)
+        if found is .Some(v) {
+            return .Some(v)
+        }
+        i = i + 1u64
+    }
+    .None
+}
+
+/// Checks whether a secret/config key is set in process env or `.env` fallback paths,
+/// zeroizing the temporary copy immediately.
+pub fn has_env_or_dotenv(name: str) -> bool needs { std.sys.Env, std.sys.Fs } {
+    match load_env_or_dotenv(name) {
+        .Some(v) => {
+            let tmp = move v
+            std.text.zeroize(mut tmp)
+            true
+        },
+        .None => false,
+    }
+}
+
+/// Sends a WAV audio payload to Deepgram `/v1/listen` (`nova-3`, `language=multi`)
+/// over Blood's own `http` + `http.tls` client and returns the transcript text.
+pub fn transcribe_deepgram_wav(move wav_bytes: Vec<u8>) -> Result<str, str> needs { http.Client, std.sys.Env, std.sys.Fs } {
+    let key = load_env_or_dotenv("DEEPGRAM_API_KEY") ?? return .Err("DEEPGRAM_API_KEY not found in env or .env")
+    if wav_bytes.is_empty() {
+        return .Err("Empty audio payload")
+    }
+    let url = "https://api.deepgram.com/v1/listen?model=nova-3&smart_format=true&language=multi"
+    let req = http.ClientRequest.post(url)
+    req = req.with_bytes_body(move wav_bytes)
+    req.timeout = http.ClientTimeout {
+        connect_ms: 10_000,
+        headers_ms: 20_000,
+        total_ms: 30_000,
+        idle_ms: 15_000,
+    }
+    let auth = "Token ${key}"
+    req = try { req.with_header("Authorization", auth)? } catch { _ => { return .Err("Invalid Deepgram auth header") } }
+    std.text.zeroize(mut auth)
+    std.text.zeroize(mut key)
+    req = try { req.with_header("Content-Type", "audio/wav")? } catch { _ => { return .Err("Invalid Content-Type header") } }
+    req = try { req.with_header("Accept", "application/json")? } catch { _ => { return .Err("Invalid Accept header") } }
+
+    let resp = try { http.Client.execute(req)? } catch {
+        err => { return .Err("Deepgram request failed: ${err.describe()}") }
+    }
+    if resp.status < 200u16 || resp.status >= 300u16 {
+        return .Err("Deepgram HTTP status ${resp.status}")
+    }
+    let body = try { resp.text()? } catch {
+        err => { return .Err("Deepgram body read failed: ${err.describe()}") }
+    }
+    match extract_deepgram_transcript(body) {
+        .Some(t) => .Ok(move t),
+        .None => .Err("Deepgram response missing transcript field"),
+    }
+}
+
+/// Reads a WAV file from disk and transcribes it via Deepgram `/v1/listen`.
+pub fn transcribe_deepgram_file(path: str) -> Result<str, str> needs { http.Client, std.sys.Env, std.sys.Fs } {
+    let raw = try { std.sys.Fs.read_regular_bounded(path, 20_000_000u64)? } catch {
+        _ => { return .Err("Failed to read WAV file") }
+    }
+    let vec = std.bytes.Bytes.into_vec(move raw)
+    transcribe_deepgram_wav(move vec)
+}
+
+test "wav header encoding and dotenv parsing" {
+    let pcm: [i16; 4] = [0i16, 1000i16, -1000i16, 32767i16]
+    let wav = encode_wav_mono_i16(pcm, 16000u32)
+    assert wav.len() == 52u64
+    // "RIFF"
+    assert wav[0u64] == 82u8 && wav[1u64] == 73u8 && wav[2u64] == 70u8 && wav[3u64] == 70u8
+    // "WAVE"
+    assert wav[8u64] == 87u8 && wav[9u64] == 65u8 && wav[10u64] == 86u8 && wav[11u64] == 69u8
+    // "data"
+    assert wav[36u64] == 100u8 && wav[37u64] == 97u8 && wav[38u64] == 116u8 && wav[39u64] == 97u8
+    let env_txt = "# comment\nFOO=bar\nDEEPGRAM_API_KEY=\"abc123\"\n"
+    assert parse_dotenv_value(env_txt, "DEEPGRAM_API_KEY") is .Some("abc123")
+    assert parse_dotenv_value(env_txt, "FOO") is .Some("bar")
+    assert parse_dotenv_value(env_txt, "MISSING") is .None
+}

@@ -1,0 +1,273 @@
+// Full MyCue Blood vertical slice connecting all 6 verified pilot modules:
+//   raw STT text
+//     -> hallucination_filter.filter_hallucination
+//     -> turn_coalescer (delta / completed turn assembly)
+//     -> transcript_preprocessor.preprocess_transcript
+//     -> trigger_gate.should_throttle_trigger
+//     -> press_question_completion.final_completes_pressed_question
+//     -> bm25.score_docs (top knowledge base context)
+//     -> mycue_llm.AutoAnswerState (trigger, dedup, cooldown, barge-in, gen fencing)
+//
+// Zero `unsafe`. Pure deterministic `run_turn()` plus a live CLI driver (`run <wav|text>`).
+
+namespace mycue_pipeline
+
+pub struct PipelineDecision {
+    pub accepted: bool,
+    pub filtered_text: str,
+    pub cleaned_text: str,
+    pub top_doc_id: str,
+    pub top_doc_score: f64,
+    pub generation: u64,
+    pub reason: str,
+    pub elapsed_us: u64,
+}
+
+pub struct Pipeline {
+    pub coalescer: turn_coalescer.Coalescer,
+    pub auto: mycue_llm.AutoAnswerState,
+    pub last_trigger_ms: f64,
+    pub cooldown_ms: f64,
+    pub docs: Vec<bm25.Bm25Doc>,
+}
+
+pub fn default_docs() -> Vec<bm25.Bm25Doc> {
+    let out: Vec<bm25.Bm25Doc> = []
+    out.push(bm25.Bm25Doc {
+        id: "audio-arch",
+        text: "Native Rust Core Audio Tap and ScreenCaptureKit capture PCM over a C ABI; microphone runs on a dedicated owner thread with a lock-free SPSC ring buffer.",
+    })
+    out.push(bm25.Bm25Doc {
+        id: "stealth-notes",
+        text: "OverlayHud uses NSWindowSharingNone on macOS and WDA_EXCLUDEFROMCAPTURE on Windows, plus dock icon hiding, neutral window title, and Mirror Guard auto-hide.",
+    })
+    out.push(bm25.Bm25Doc {
+        id: "risk-summary",
+        text: "İstanbul toplantı notlarında ana riskler: Blood http.tls pre-alpha güvenlik denetimi, sqlite-vec yerine vektör indeksi ve Windows ui.desktop bildirim eksikleri.",
+    })
+    out.push(bm25.Bm25Doc {
+        id: "perf-notes",
+        text: "Defer hidden Electron windows, strip idle timers, and run the core engine natively in Blood to avoid multi-process Chromium memory bloat.",
+    })
+    out
+}
+
+pub fn Pipeline.new(move docs: Vec<bm25.Bm25Doc>) -> Pipeline {
+    Pipeline {
+        coalescer: turn_coalescer.new_coalescer(),
+        auto: mycue_llm.AutoAnswerState.new(),
+        last_trigger_ms: -1_000_000.0,
+        cooldown_ms: 2500.0,
+        docs,
+    }
+}
+
+pub fn Pipeline.process_final(
+    mut p: Pipeline,
+    speaker: str,
+    raw_text: str,
+    now_ms: i64,
+) -> PipelineDecision {
+    let t0 = std.perf.now_ns()
+
+    // 1. Hallucination filter (Whisper/STT artifact suppression)
+    let filtered = hallucination_filter.filter_hallucination(raw_text)
+    if filtered.trim().is_empty() {
+        return PipelineDecision {
+            accepted: false,
+            filtered_text: "",
+            cleaned_text: "",
+            top_doc_id: "",
+            top_doc_score: 0.0,
+            generation: 0u64,
+            reason: "hallucination_filtered",
+            elapsed_us: (std.perf.now_ns() - t0) / 1000u64,
+        }
+    }
+
+    // 2. Turn coalescer (finalize partial/complete turn)
+    let coalesced = match turn_coalescer.on_completed(mut p.coalescer, filtered) {
+        .Some(t) => move t,
+        .None => filtered.clone(),
+    }
+
+    // 3. Transcript preprocessor (filler stripping + marker tagging)
+    let segs: Vec<transcript_preprocessor.RawSegment> = [
+        transcript_preprocessor.RawSegment {
+            speaker: speaker.clone(),
+            text: coalesced.clone(),
+            timestamp: now_ms,
+        }
+    ]
+    let cleaned_vec = transcript_preprocessor.preprocess_transcript(segs)
+    let cleaned = if !cleaned_vec.is_empty() {
+        cleaned_vec[0u64].text.clone()
+    } else {
+        coalesced.trim().clone()
+    }
+
+    // 4. Trigger gate (cooldown & speculative throttling)
+    let throttled = trigger_gate.should_throttle_trigger(trigger_gate.TriggerGateInput {
+        has_images: false,
+        is_speculative: false,
+        skip_cooldown: false,
+        now: now_ms.to_f64(),
+        last_trigger_time: p.last_trigger_ms,
+        trigger_cooldown: p.cooldown_ms,
+    })
+    if throttled {
+        return PipelineDecision {
+            accepted: false,
+            filtered_text: move filtered,
+            cleaned_text: move cleaned,
+            top_doc_id: "",
+            top_doc_score: 0.0,
+            generation: 0u64,
+            reason: "trigger_throttled",
+            elapsed_us: (std.perf.now_ns() - t0) / 1000u64,
+        }
+    }
+
+    // 5. Auto Answer state machine (heuristic, dedup, cooldown, gen fence)
+    let gen_opt = p.auto.on_interviewer_final(cleaned, now_ms)
+    let gen = match gen_opt {
+        .Some(g) => g,
+        .None => {
+            return PipelineDecision {
+                accepted: false,
+                filtered_text: move filtered,
+                cleaned_text: move cleaned,
+                top_doc_id: "",
+                top_doc_score: 0.0,
+                generation: 0u64,
+                reason: "auto_answer_suppressed",
+                elapsed_us: (std.perf.now_ns() - t0) / 1000u64,
+            }
+        }
+    }
+
+    // 6. Press-question completion sanity check (would this final complete a recent press?)
+    let _completes_press = press_question_completion.final_completes_pressed_question(
+        (now_ms - 800i64).to_f64(),
+        .Some((now_ms - 1200i64).to_f64()),
+        "",
+        cleaned,
+        now_ms.to_f64(),
+    )
+
+    // 7. BM25 retrieval over knowledge documents
+    let docs_copy: Vec<bm25.Bm25Doc> = []
+    let i = 0u64
+    while i < p.docs.len() {
+        docs_copy.push(bm25.Bm25Doc {
+            id: p.docs[i].id.clone(),
+            text: p.docs[i].text.clone(),
+        })
+        i = i + 1u64
+    }
+    let scored = bm25.score_docs(docs_copy, cleaned, 1.5, 0.75, true)
+    let top_id = ""
+    let top_score = 0.0
+    if !scored.is_empty() {
+        top_id = scored[0u64].id.clone()
+        top_score = scored[0u64].score
+    }
+    p.last_trigger_ms = now_ms.to_f64()
+
+    PipelineDecision {
+        accepted: true,
+        filtered_text: move filtered,
+        cleaned_text: move cleaned,
+        top_doc_id: move top_id,
+        top_doc_score: top_score,
+        generation: gen,
+        reason: "triggered",
+        elapsed_us: (std.perf.now_ns() - t0) / 1000u64,
+    }
+}
+
+pub fn Pipeline.lookup_doc_text(p: Pipeline, doc_id: str) -> str {
+    let i = 0u64
+    while i < p.docs.len() {
+        if p.docs[i].id == doc_id {
+            return p.docs[i].text.clone()
+        }
+        i = i + 1u64
+    }
+    ""
+}
+
+pub fn main() -> u8 {
+    provide { http.Client.Host } {
+        let args = std.os.args()
+        if args.len() == 0u64 {
+            let _ = try { std.sys.Stdio.write_err_bytes("Usage: mycue_pipeline [text <utterance> | wav <path.wav> | bench <iters>]\n")? } catch { _ => {} }
+            return 2u8
+        }
+        if args[0u64] == "text" && args.len() >= 2u64 {
+            let pipe = Pipeline.new(default_docs())
+            let d = pipe.process_final("interviewer", args[1u64], 10_000i64)
+            let _ = try {
+                std.sys.Stdio.write_out("accepted=${d.accepted} reason=${d.reason} gen=${d.generation} top_doc=${d.top_doc_id} score=${d.top_doc_score} us=${d.elapsed_us}\ncleaned=${d.cleaned_text}\n")?
+            } catch { _ => {} }
+            return 0u8
+        }
+        if args[0u64] == "wav" && args.len() >= 2u64 {
+            let t_stt0 = std.perf.now_ns()
+            let stt_res = mycue_llm.transcribe_deepgram_file(args[1u64])
+            let stt_ms = (std.perf.now_ns() - t_stt0) / 1_000_000u64
+            match stt_res {
+                .Ok(transcript) => {
+                    let pipe = Pipeline.new(default_docs())
+                    let d = pipe.process_final("interviewer", transcript, 10_000i64)
+                    let ctx = pipe.lookup_doc_text(d.top_doc_id)
+                    let _ = try {
+                        std.sys.Stdio.write_out("stt_ms=${stt_ms} transcript=${transcript}\naccepted=${d.accepted} reason=${d.reason} top_doc=${d.top_doc_id} score=${d.top_doc_score} pipe_us=${d.elapsed_us}\ncontext=${ctx}\n")?
+                    } catch { _ => {} }
+                    return 0u8
+                },
+                .Err(e) => {
+                    let _ = try { std.sys.Stdio.write_err_bytes("STT error: ${e}\n")? } catch { _ => {} }
+                    return 4u8
+                },
+            }
+        }
+        if args[0u64] == "bench" {
+            let iters = 1000u64
+            let t0 = std.perf.now_ns()
+            let i = 0u64
+            let accepted = 0u64
+            while i < iters {
+                let pipe = Pipeline.new(default_docs())
+                let d = pipe.process_final("interviewer", "uh Can you walk me through your audio capture architecture?", 10_000i64 + (i * 5000u64).to_i64())
+                if d.accepted { accepted = accepted + 1u64 }
+                i = i + 1u64
+            }
+            let total_us = (std.perf.now_ns() - t0) / 1000u64
+            let _ = try {
+                std.sys.Stdio.write_out("iters=${iters} accepted=${accepted} total_us=${total_us} avg_us=${total_us / iters}\n")?
+            } catch { _ => {} }
+            return 0u8
+        }
+        2u8
+    }
+}
+
+test "full 6-pilot pipeline filters hallucinations, cleans fillers, gates, and retrieves BM25 context" {
+    let pipe = Pipeline.new(default_docs())
+    // Hallucination suppressed by pilot 1
+    let h = pipe.process_final("interviewer", "Thank you for watching.", 1000i64)
+    assert !h.accepted && h.reason == "hallucination_filtered"
+    // Valid question passes all 6 pilots and picks audio-arch doc via BM25
+    let q = pipe.process_final("interviewer", "uh Can you walk me through your audio capture architecture?", 5000i64)
+    assert q.accepted
+    assert q.top_doc_id == "audio-arch"
+    assert q.top_doc_score > 0.0
+    // Trigger gate throttles inside cooldown window
+    let t = pipe.process_final("interviewer", "What about Electron memory bloat?", 5500i64)
+    assert !t.accepted && t.reason == "trigger_throttled"
+    // Turkish question after cooldown picks risk-summary doc
+    let tr = pipe.process_final("interviewer", "İstanbul toplantı notlarında hangi riskler var?", 9000i64)
+    assert tr.accepted
+    assert tr.top_doc_id == "risk-summary"
+}

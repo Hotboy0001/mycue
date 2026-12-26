@@ -24,6 +24,10 @@ pub shareable extern service MyCueNative {
     fn hotkey_start() -> i32 = "mycue_hotkey_start";
     fn hotkey_stop() -> i32 = "mycue_hotkey_stop";
     fn hotkey_poll() -> i32 = "mycue_hotkey_poll";
+    fn llm_start_raw(@ptr program: [u8], @ptr arg1: [u8], @ptr arg2: [u8], @ptr arg3: [u8]) -> u64 = "mycue_llm_start";
+    fn llm_poll_raw(gen: u64, @ptr mut out_buf: [u8], cap: std.ffi.CSize) -> i32 = "mycue_llm_poll";
+    fn llm_cancel(gen: u64) -> i32 = "mycue_llm_cancel";
+    fn audio_save_recent_wav_raw(@ptr path: [u8]) -> i32 = "mycue_audio_save_recent_wav";
 }
 
 pub fn abi_version() -> u32 needs { MyCueNative } {
@@ -158,9 +162,53 @@ pub fn poll_hotkey() -> i32 needs { MyCueNative } {
     MyCueNative.hotkey_poll()
 }
 
+priv fn to_c_bytes(s: str) -> buf<u8> {
+    let b: buf<u8> = std.buf.new<u8>()
+    std.buf.push_str(mut b, s)
+    std.buf.push(mut b, 0u8)
+    b
+}
+
+/// Starts a non-blocking local CLI or `mycue_llm` helper run (argv only, never a shell).
+/// Returns generation id (> 0) on success, 0 on error.
+pub fn llm_start(program: str, arg1: str, arg2: str, arg3: str) -> u64 needs { MyCueNative } {
+    let p0 = to_c_bytes(program)
+    let a1 = to_c_bytes(arg1)
+    let a2 = to_c_bytes(arg2)
+    let a3 = to_c_bytes(arg3)
+    MyCueNative.llm_start_raw(
+        std.buf.view_of(p0),
+        std.buf.view_of(a1),
+        std.buf.view_of(a2),
+        std.buf.view_of(a3),
+    )
+}
+
+/// Polls streamed bytes from an active LLM run.
+/// Returns `(status, text)` where status is: `>0` chunk bytes, `0` running, `-1` EOF ok, `-2` error/cancelled.
+pub fn llm_poll(gen: u64) -> (i32, str) needs { MyCueNative } {
+    let b: buf<u8> = std.buf.filled<u8>(1024u64, 0u8)
+    let n = MyCueNative.llm_poll_raw(gen, mut std.buf.slice_u8_mut(mut b, 0u64, 1024u64), std.ffi.CSize.from_u64(1024u64))
+    if n <= 0i32 {
+        return (n, "")
+    }
+    let out = std.bytes.Bytes.new()
+    std.bytes.Bytes.push_bytes(mut out, std.buf.slice_u8(b, 0u64, n.to_u64()))
+    (n, std.bytes.Bytes.into_str_lossy(move out))
+}
+
+pub fn llm_cancel(gen: u64) -> bool needs { MyCueNative } {
+    MyCueNative.llm_cancel(gen) == 0i32
+}
+
+pub fn save_recent_wav(path: str) -> i32 needs { MyCueNative } {
+    let p = to_c_bytes(path)
+    MyCueNative.audio_save_recent_wav_raw(std.buf.view_of(p))
+}
+
 test "native bridge abi and device enumeration" {
     provide { MyCueNative } {
-        assert abi_version() == 2u32
+        assert abi_version() == 4u32
         assert mic_device_count() >= 0i32
         assert output_device_count() >= 0i32
         let pid = frontmost_pid()
@@ -170,6 +218,7 @@ test "native bridge abi and device enumeration" {
         assert mic_sample_rate() == 0u32
         assert system_sample_rate() == 0u32
         assert poll_hotkey() == 0i32
+        assert llm_cancel(0u64)
         assert cursor_pos() is .Some(_)
     }
 }

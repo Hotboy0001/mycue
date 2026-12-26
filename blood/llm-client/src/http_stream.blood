@@ -1,0 +1,130 @@
+// Streaming HTTP / HTTPS (Blood `http` + `http.tls`) SSE client.
+//
+// Zero `unsafe`, explicit effects (`needs { http.Client }`), guaranteed
+// `BodyHandle` cleanup via `defer`, and secret-safe error formatting.
+//
+// NOTE: Uses Blood's built-in `http.tls` / `tls` (user decision; pre-alpha).
+
+namespace mycue_llm
+
+pub struct HttpSseResult {
+    pub status: u16,
+    pub text: str,
+    pub chunks: u64,
+}
+
+/// Streams an SSE or NDJSON response incrementally via `http.Client.open` +
+/// `read_body`, invoking `on_delta` for every extracted text delta.
+/// Refuses cleartext `http://` except on explicit loopback hosts (Ollama / tests).
+pub fn stream_chat_sse(
+    url: str,
+    bearer_opt: Option<str>,
+    body_json: str,
+    timeout: http.ClientTimeout,
+    on_delta: |str| -> (),
+) -> Result<HttpSseResult, str> needs { http.Client } {
+    if !url.starts_with("https://") && !is_loopback_http(url) {
+        return .Err("Refusing non-HTTPS remote URL: http is not allowed")
+    }
+    let req = http.ClientRequest.post(url)
+    req = req.with_json_body(body_json)
+    req.timeout = timeout
+    req = try { req.with_header("Accept", "text/event-stream")? } catch { _ => { return .Err("Invalid Accept header") } }
+    if bearer_opt is .Some(tok) {
+        if !tok.is_empty() {
+            req = try { req.with_bearer(tok)? } catch { _ => { return .Err("Invalid bearer token format") } }
+        }
+    }
+
+    let opened = try { http.Client.open(req)? } catch {
+        err => { return .Err("HTTP request failed: ${err.describe()}") }
+    }
+    let (status, _headers, body): (u16, http.ClientHeaders, http.BodyHandle) = http.OpenedResponse.into_parts(move opened)
+    defer http.Client.close_body_quiet(move body)
+
+    if status < 200u16 || status >= 300u16 {
+        return .Err("HTTP error status ${status}")
+    }
+
+    let parser = SseParser.new()
+    let acc = std.bytes.Bytes.new()
+    let chunks = 0u64
+
+    loop {
+        let ch = try { http.Client.read_body(mut body, 4096u64)? } catch {
+            err => { return .Err("HTTP stream read failed: ${err.describe()}") }
+        }
+        if !ch.data.is_empty() {
+            chunks = chunks + 1u64
+            let deltas = parser.push_bytes(ch.data.view_of())
+            for d in deltas {
+                on_delta(d)
+                std.bytes.Bytes.push_str(mut acc, d)
+            }
+        }
+        if ch.done || parser.is_done() {
+            break
+        }
+    }
+
+    let tail = parser.finish()
+    for d in tail {
+        on_delta(d)
+        std.bytes.Bytes.push_str(mut acc, d)
+    }
+
+    .Ok(HttpSseResult {
+        status,
+        text: std.bytes.Bytes.into_str_lossy(move acc),
+        chunks,
+    })
+}
+
+/// Calls an OpenAI-compatible HTTPS endpoint using `OPENAI_API_KEY` from env.
+pub fn ask_openai_env(
+    question: str,
+    model: str,
+    on_delta: |str| -> (),
+) -> Result<HttpSseResult, str> needs { http.Client, std.sys.Env } {
+    let key = std.sys.Env.var_non_empty("OPENAI_API_KEY") ?? return .Err("OPENAI_API_KEY not set")
+    let body = build_openai_chat_body(
+        model,
+        "You are MyCue, a concise live meeting assistant. Reply in 1-2 crisp sentences in the same language as the question.",
+        question,
+        true,
+    )
+    let timeout = http.ClientTimeout {
+        connect_ms: 10_000,
+        headers_ms: 20_000,
+        total_ms: 45_000,
+        idle_ms: 20_000,
+    }
+    stream_chat_sse("https://api.openai.com/v1/chat/completions", .Some(key), body, timeout, on_delta)
+}
+
+pub fn is_loopback_http(url: str) -> bool {
+    url.starts_with("http://127.0.0.1:")
+        || url.starts_with("http://localhost:")
+        || url.starts_with("http://[::1]:")
+}
+
+/// Calls a local Ollama `/api/chat` NDJSON endpoint on `127.0.0.1:11434`.
+pub fn ask_ollama_local(
+    question: str,
+    model: str,
+    on_delta: |str| -> (),
+) -> Result<HttpSseResult, str> needs { http.Client } {
+    let body = build_openai_chat_body(
+        model,
+        "You are MyCue, a concise live meeting assistant. Reply in 1-2 crisp sentences in the same language as the question.",
+        question,
+        true,
+    )
+    let timeout = http.ClientTimeout {
+        connect_ms: 2_000,
+        headers_ms: 15_000,
+        total_ms: 45_000,
+        idle_ms: 15_000,
+    }
+    stream_chat_sse("http://127.0.0.1:11434/api/chat", .None, body, timeout, on_delta)
+}

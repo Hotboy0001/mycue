@@ -1,0 +1,14 @@
+Package {
+    name: "mycue_pipeline"
+    version: "0.1.0"
+    entry: "mycue_pipeline.main"
+    deps: [
+        Dep { name: "hallucination_filter", source: .Path { path: "../hallucination-filter" } }
+        Dep { name: "bm25", source: .Path { path: "../bm25" } }
+        Dep { name: "trigger_gate", source: .Path { path: "../trigger-gate" } }
+        Dep { name: "press_question_completion", source: .Path { path: "../press-question-completion" } }
+        Dep { name: "turn_coalescer", source: .Path { path: "../turn-coalescer" } }
+        Dep { name: "transcript_preprocessor", source: .Path { path: "../transcript-preprocessor" } }
+        Dep { name: "mycue_llm", source: .Path { path: "../llm-client" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

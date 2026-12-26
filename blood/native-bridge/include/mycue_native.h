@@ -26,6 +26,10 @@ int32_t  mycue_cursor_pos(double *out_x, double *out_y);
 int32_t  mycue_hotkey_start(void);
 int32_t  mycue_hotkey_stop(void);
 int32_t  mycue_hotkey_poll(void);
+uint64_t mycue_llm_start(const char *program, const char *arg1, const char *arg2, const char *arg3);
+int32_t  mycue_llm_poll(uint64_t gen, uint8_t *out_buf, size_t cap);
+int32_t  mycue_llm_cancel(uint64_t gen);
+int32_t  mycue_audio_save_recent_wav(const char *path);
 
 #ifdef __cplusplus
 }

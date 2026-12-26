@@ -1,0 +1,107 @@
+// Diagnostic & smoke-test CLI for `mycue_llm`.
+//
+// Subcommands:
+//   detect                  — list installed local AI CLIs & env presence (no secrets)
+//   sse <url> <question>    — stream chat SSE/NDJSON through Blood `http` + `http.tls`
+//   cli <provider> <prompt> — run codex | claude | gemini non-interactively via argv
+
+namespace mycue_llm
+
+priv fn run_cli_mode(name: str, prompt: str) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio } {
+    let target = match name {
+        "codex" => ProviderKind.CodexCli,
+        "claude" => ProviderKind.ClaudeCli,
+        "gemini" => ProviderKind.GeminiCli,
+        _ => {
+            let _ = try { std.sys.Stdio.write_err_bytes("Unknown CLI provider: ${name}\n")? } catch { _ => {} }
+            return 2u8
+        }
+    }
+    let providers = detect_providers()
+    for p in providers {
+        if p.kind == target {
+            if !p.available {
+                let _ = try { std.sys.Stdio.write_err_bytes("${p.label} not found on PATH\n")? } catch { _ => {} }
+                return 3u8
+            }
+            match run_cli_prompt(p.kind, p.path, prompt, 60_000u64) {
+                .Ok(ans) => {
+                    let _ = try { std.sys.Stdio.write_out("${ans}\n")? } catch { _ => {} }
+                    return 0u8
+                },
+                .Err(e) => {
+                    let _ = try { std.sys.Stdio.write_err_bytes("${e}\n")? } catch { _ => {} }
+                    return 4u8
+                },
+            }
+        }
+    }
+    1u8
+}
+
+pub fn main() -> u8 {
+    provide { http.Client.Host } {
+        let args = std.os.args()
+        if args.len() == 0u64 || args[0u64] == "detect" {
+            let list = detect_providers()
+            for p in list {
+                let st = if p.available { "FOUND" } else { "missing" }
+                let _ = try { std.sys.Stdio.write_out("${p.label}: ${st} (${p.path})\n")? } catch { _ => {} }
+            }
+            let dg = if has_deepgram_key() { "set" } else { "missing" }
+            let _ = try { std.sys.Stdio.write_out("DEEPGRAM_API_KEY: ${dg}\n")? } catch { _ => {} }
+            return 0u8
+        }
+        if args[0u64] == "sse" && args.len() >= 3u64 {
+            let url = args[1u64]
+            let q = args[2u64]
+            let body = build_openai_chat_body("test-model", "Be concise.", q, true)
+            let timeout = http.ClientTimeout {
+                connect_ms: 5_000,
+                headers_ms: 10_000,
+                total_ms: 20_000,
+                idle_ms: 10_000,
+            }
+            let bearer: Option<str> = load_env_or_dotenv("OPENAI_API_KEY")
+            let res = if is_loopback_http(url) {
+                let cfg = http.ClientReactorConfig { allow_http: true, allow_private_ips: true }
+                provide { http.Client.Reactor(cfg) } {
+                    stream_chat_sse(url, bearer, body, timeout, |delta: str| {
+                        let _ = try { std.sys.Stdio.write_out(delta)? } catch { _ => {} }
+                    })
+                }
+            } else {
+                stream_chat_sse(url, bearer, body, timeout, |delta: str| {
+                    let _ = try { std.sys.Stdio.write_out(delta)? } catch { _ => {} }
+                })
+            }
+            match res {
+                .Ok(_) => {
+                    let _ = try { std.sys.Stdio.write_out("\n")? } catch { _ => {} }
+                    return 0u8
+                },
+                .Err(e) => {
+                    let _ = try { std.sys.Stdio.write_err_bytes("${e}\n")? } catch { _ => {} }
+                    return 5u8
+                },
+            }
+        }
+        if args[0u64] == "stt" && args.len() >= 2u64 {
+            match transcribe_deepgram_file(args[1u64]) {
+                .Ok(t) => {
+                    let _ = try { std.sys.Stdio.write_out("${t}\n")? } catch { _ => {} }
+                    return 0u8
+                },
+                .Err(e) => {
+                    let _ = try { std.sys.Stdio.write_err_bytes("${e}\n")? } catch { _ => {} }
+                    return 6u8
+                },
+            }
+        }
+        if args[0u64] == "cli" && args.len() >= 3u64 {
+            return run_cli_mode(args[1u64], args[2u64])
+        }
+        let _ = try { std.sys.Stdio.write_err_bytes("Usage: mycue_llm [detect | stt <wav> | sse <url> <q> | cli <codex|claude|gemini> <prompt>]\n")? } catch { _ => {} }
+        2u8
+    }
+}

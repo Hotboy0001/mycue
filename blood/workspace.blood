@@ -7,6 +7,13 @@ Workspace {
         "turn-coalescer",
         "transcript-preprocessor",
         "native-bridge",
+        "llm-client",
+        "pipeline",
         "overlay-proto",
+    ]
+    grants: [
+        Grant { via: ["http", "schedule"], caps: [.Clock] }
+        Grant { via: ["http", "tls"], caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
     ]
 }
