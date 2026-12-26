@@ -1,3 +1,4 @@
+import { nativelyApiBase, nativelySpeechUrl } from '../services/nativelyApiBase';
 import { EventEmitter } from 'events';
 import { getSttContextTerms, nativelyContextTerms } from './sttContextTerms';
 import WebSocket from 'ws';
@@ -183,7 +184,7 @@ export class NativelyProSTT extends EventEmitter {
     // start()/stop() can cancel any in-flight inline timer.
     private pendingConnectTimer: NodeJS.Timeout | null = null;
 
-    private readonly BACKEND_URL = 'wss://api.natively.software/v1/transcribe';
+    private readonly BACKEND_URL = nativelySpeechUrl();
 
     // ── Regional STT relay state (Phase 7/8 — all additive, flag-gated off) ──
     // Deps default to the real implementations; tests inject fakes.
@@ -260,9 +261,9 @@ export class NativelyProSTT extends EventEmitter {
     private deriveControlPlaneBase(): string {
         try {
             const u = new URL(this.BACKEND_URL);          // wss://api.natively.software/v1/transcribe
-            return `https://${u.host}`;                    // https://api.natively.software
+            return nativelyApiBase();
         } catch {
-            return 'https://api.natively.software';
+            return nativelyApiBase();
         }
     }
 

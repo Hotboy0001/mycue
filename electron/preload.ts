@@ -170,6 +170,7 @@ interface ElectronAPI {
   onDebugError: (callback: (error: string) => void) => () => void;
   takeScreenshot: () => Promise<void>;
   takeSelectiveScreenshot: () => Promise<{ path: string; preview: string; cancelled?: boolean }>;
+  takeActiveWindowScreenshot: () => Promise<{ path: string; preview: string } | { error: string }>;
   /** Paste a clipboard image into the overlay tray (issue #351). */
   attachClipboardImage: () => Promise<{ empty?: true; success?: true; path?: string; error?: string }>;
   /** Drag-drop a local image file into the overlay tray (issue #351). */
@@ -612,7 +613,7 @@ interface ElectronAPI {
   /** A notepad recipe (electron/llm/noteRecipes.ts) over the live or finished meeting. */
   runNoteRecipe: (input: { recipeId: string; extra?: string; meetingId?: string | null; phase: 'live' | 'ended'; notes?: string }) => Promise<{ text: string | null; error?: string }>;
   compileCustomButton: (input: { name: string; description: string }) => Promise<{ instruction: string; source: 'model' | 'fallback' }>;
-  generateCustomButton: (input: { name: string; instruction: string; imagePaths?: string[]; readMinutes?: number }) => Promise<{ text: string | null; error?: string }>;
+  generateCustomButton: (input: { name: string; instruction: string; description?: string; imagePaths?: string[]; readMinutes?: number }) => Promise<{ text: string | null; error?: string }>;
   submitManualQuestion: (question: string) => Promise<{ answer: string | null; question: string }>;
   getIntelligenceContext: () => Promise<{
     context: string;
@@ -1595,6 +1596,9 @@ interface ElectronAPI {
   // Settings → Advanced → "Keep overlay size", passed to every window the same way.
   setKeepOverlaySizeEnabled: (enabled: boolean) => void;
   onKeepOverlaySizeChanged: (callback: (enabled: boolean) => void) => () => void;
+  // Settings › Overlay: the meeting overlay's text size in px, passed to every window the same way.
+  setOverlayTextSize: (size: number) => void;
+  onOverlayTextSizeChanged: (callback: (size: number) => void) => () => void;
   // Settings › Overlay: the meeting overlay's button order, passed to every window the same way.
   setOverlayButtonOrder: (order: string[]) => void;
   onOverlayButtonOrderChanged: (callback: (order: string[]) => void) => () => void;
@@ -1723,6 +1727,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getRecognitionLanguages: () => ipcRenderer.invoke('get-recognition-languages'),
   takeScreenshot: () => ipcRenderer.invoke('take-screenshot'),
   takeSelectiveScreenshot: () => ipcRenderer.invoke('take-selective-screenshot'),
+  takeActiveWindowScreenshot: () => ipcRenderer.invoke('take-active-window-screenshot'),
   attachClipboardImage: () => ipcRenderer.invoke('attach-clipboard-image'),
   // The path stays out of the renderer: Electron 32 removed File.path, and
   // only a File the user dropped has one (getPathForFile gives '' otherwise).
@@ -2467,7 +2472,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('note-recipe:run', input),
   compileCustomButton: (input: { name: string; description: string }) =>
     ipcRenderer.invoke('custom-button:compile', input),
-  generateCustomButton: (input: { name: string; instruction: string; imagePaths?: string[]; readMinutes?: number }) =>
+  generateCustomButton: (input: { name: string; instruction: string; description?: string; imagePaths?: string[]; readMinutes?: number }) =>
     ipcRenderer.invoke('generate-custom-button', input),
   submitManualQuestion: (question: string) =>
     ipcRenderer.invoke('submit-manual-question', question),
@@ -4023,6 +4028,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('keep-overlay-size:changed', handler);
     return () => {
       ipcRenderer.removeListener('keep-overlay-size:changed', handler);
+    };
+  },
+  setOverlayTextSize: (size: number) => {
+    ipcRenderer.send('overlay-text-size:set', size);
+  },
+  onOverlayTextSizeChanged: (callback: (size: number) => void) => {
+    const handler = (_evt: unknown, size: number) => callback(size);
+    ipcRenderer.on('overlay-text-size:changed', handler);
+    return () => {
+      ipcRenderer.removeListener('overlay-text-size:changed', handler);
     };
   },
   setOverlayButtonOrder: (order: string[]) => {

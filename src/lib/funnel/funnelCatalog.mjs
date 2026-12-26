@@ -379,6 +379,7 @@ export const FUNNEL_CATALOG = Object.freeze({
     ],
     arch: ['arm64', 'x64', 'ia32', 'other'],
     translated: BOOL,       // an Intel build running under Rosetta (or x64 emulation on Windows Arm)
+    gpu_off: BOOL,          // started with graphics acceleration off after a crash loop (Windows, utils/gpuFallback.ts)
     os_version: INT,        // macOS: Darwin major (25 = macOS 26). Windows: build (26100)
     // The computer's last power or session signal the run heard (2026-12-07),
     // and how many whole minutes before its last sign of life. A run that
@@ -389,6 +390,9 @@ export const FUNNEL_CATALOG = Object.freeze({
     // window hears a shutdown ('session-end'): with none open, a shutdown
     // reads as vanished.
     windows_open: INT,
+    // Which audio channels were mid-start when it died (2026-12-21): a native
+    // crash in the microphone or system-audio start. src/lib/funnel/runEnd.mjs.
+    audio_start: ['system', 'mic', 'both'],
   },
   // A window or helper process died while the app kept running (2026-12-07),
   // sent at once: app_run_ended only reaches us if the app is opened again, so

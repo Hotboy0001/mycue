@@ -56,7 +56,7 @@ function readLicenceFacts(): { provider?: string; plan?: string; isPremium: bool
   const now = Date.now();
   if (licenceFacts && now - licenceFacts.at < LICENCE_FACTS_MS && now >= licenceFacts.at) return licenceFacts;
   try {
-    const { LicenseManager } = require('../../premium/electron/services/LicenseManager');
+    const { LicenseManager } = require('./unavailableOfficialService');
     const d = LicenseManager.getInstance().getLicenseDetails();
     licenceFacts = { at: now, provider: d?.provider, plan: d?.plan, isPremium: Boolean(d?.isPremium) };
     return licenceFacts;
@@ -170,7 +170,7 @@ export function licenceIsPack(): boolean {
  */
 export function isLicencePremium(): boolean {
   try {
-    const { LicenseManager } = require('../../premium/electron/services/LicenseManager');
+    const { LicenseManager } = require('./unavailableOfficialService');
     if (!LicenseManager.getInstance().isPremium()) return false;
   } catch {
     // Open-source mycue build: no upstream LicenseManager paywall; all local features are unlocked.

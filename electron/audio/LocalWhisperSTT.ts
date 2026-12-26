@@ -44,6 +44,7 @@
 
 import { EventEmitter } from 'events';
 import { Worker } from 'worker_threads';
+import { SPEECH_WORKER, spawnModelWorker } from '../utils/modelWorkerHost';
 import { resampleToF32 } from './whisper/audioResampler';
 import { VadProcessor } from './whisper/vadProcessor';
 import { filterHallucination } from './whisper/hallucinationFilter';
@@ -1625,7 +1626,7 @@ export class LocalWhisperSTT extends EventEmitter {
         console.log(`[LocalWhisperSTT] Cold-starting worker for ${this.modelId}`);
         const workerPath = resolveWhisperWorkerPath();
         writeLoadSentinel(this.modelId);
-        this.worker = trackOnnxWorker(new Worker(workerPath));
+        this.worker = trackOnnxWorker(spawnModelWorker(workerPath, SPEECH_WORKER), 'stt_whisper');
         this.attachWorkerListeners();
         this.worker.postMessage(buildWorkerInitMessage(this.modelId));
         this.armWorkerReadyDeadline();

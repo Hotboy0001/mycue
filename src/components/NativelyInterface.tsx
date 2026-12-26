@@ -202,7 +202,7 @@ const CodeBlockChrome = ({ lang, code }: { lang: string; code: string }) => {
     >
       {lang && (
         <span
-          className="ov-keep-color text-[10px] font-mono tracking-wide pointer-events-none"
+          className="ov-keep-color text-ov-10 font-mono tracking-wide pointer-events-none"
           style={{ '--ov-keep-color': VIVID_DARK_LINE_NUMBER_COLOR } as React.CSSProperties}
         >
           {displayLanguageName(lang)}
@@ -254,7 +254,10 @@ import {
 import { shouldDedupeManualSubmit } from '../lib/overlaySubmitDedup.mjs';
 import { decideScrollInterrupt } from '../lib/scrollInterruptDecision.mjs';
 import {
+  answerStartFollowTarget,
+  answerStartHoldState,
   canScrollUp,
+  detectExternalDownwardScroll,
   detectExternalUpwardScroll,
   isAutoScrollSuppressed as isAutoScrollSuppressedFor,
   isClampToBottom,
@@ -337,6 +340,7 @@ import { boundChatKey, isBoundChatKey, routeBoundChatEvent, cardsOfStoppedStream
 import { resolveChatStreamToken, resolveChatStreamDone, resolveLiveAnswerBatch, resolveChatStreamSurfaceError, isStaleDesktopChatEvent, shouldApplyLiveAnswerDiscard, liveAnswerDiscardKeepsThinking } from '../lib/chatStreamGuard.mjs';
 import { buildDirectWhatToSayPayload } from '../lib/directAssistWhatToSayPayload.mjs';
 import { resolveScreenshotPromptText, getScreenshotPresetPrompt } from '../lib/screenshotPrompt';
+import { getKeepAnswerStartInView } from '../lib/answerStartInView';
 import { chatFailureFromError, isProviderFailureSentence } from '../lib/chatFailure.mjs';
 import {
   CHAT_HINTS,
@@ -353,6 +357,7 @@ import {
 } from '../lib/directAssistFailure.mjs';
 import { addAttachment, revealsOverlay, withoutFormulaImages } from '../lib/attachmentTray.mjs';
 import { createPendingScreenshots } from '../lib/pendingScreenshots.mjs';
+import { runActiveWindowShot } from '../lib/activeWindowShot.mjs';
 import { imageFilesFromDrop, overlayPasteAction } from '../lib/overlayImageDrop.mjs';
 import { shouldSkipLiveRagForChatFollowUp, spokenTurnAsksAboutMeeting } from '../lib/liveRagFollowUpGate.mjs';
 import {
@@ -490,6 +495,7 @@ const REHYPE_PLUGINS: any[] = [[rehypeKatex, { throwOnError: false, strict: fals
 
 import { DOM_CONTEXT_MAX_CHARS } from '../constants/domCapture';
 import { isKeepOverlaySizeEnabled, subscribeKeepOverlaySize } from '../lib/overlaySizeSetting';
+import { overlayTextSizeStyle, subscribeOverlayTextSize, useOverlayTextSize } from '../lib/overlayTextSize';
 import {
   EMPTY_AUDIO_WARNINGS,
   audioWarningSeverity,
@@ -767,7 +773,7 @@ const buildConversationContextFromMessages = (items: Message[]): string =>
 const HC_CUSTOM_STYLE = {
   margin: 0,
   borderRadius: 0,
-  fontSize: '13px',
+  fontSize: 'calc(13px * var(--ov-text, 1))',
   lineHeight: '1.6',
   background: 'transparent',
   padding: '16px',
@@ -819,7 +825,7 @@ const HighlightedCode = React.memo(
             style={isSpecialTheme ? undefined : appearance.codeHeaderStyle}
           >
             <span
-              className={`text-[10px] uppercase tracking-widest font-semibold font-mono ${codeHeaderTextClass}`}
+              className={`text-ov-10 uppercase tracking-widest font-semibold font-mono ${codeHeaderTextClass}`}
             >
               {resolved || 'CODE'}
             </span>
@@ -848,7 +854,7 @@ const HighlightedCode = React.memo(
               paddingRight: '1.2em',
               color: codeLineNumberColor,
               textAlign: 'right',
-              fontSize: '11px',
+              fontSize: 'calc(11px * var(--ov-text, 1))',
             }}
           >
             {code}
@@ -907,7 +913,7 @@ const CODE_STREAM_LINE_FONT: React.CSSProperties = {
   padding: 0,
   background: 'transparent',
   display: 'inline',
-  fontSize: '13px',
+  fontSize: 'calc(13px * var(--ov-text, 1))',
   lineHeight: '1.6',
   fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
   whiteSpace: 'pre',
@@ -940,7 +946,7 @@ export const CodeStreamLine = React.memo(
             paddingRight: '1.2em',
             color: codeLineNumberColor,
             textAlign: 'right',
-            fontSize: '11px',
+            fontSize: 'calc(11px * var(--ov-text, 1))',
             userSelect: 'none',
             flexShrink: 0,
           }}
@@ -998,7 +1004,7 @@ export const StreamingHighlightedCode = React.memo(
             style={isSpecialTheme ? undefined : appearance.codeHeaderStyle}
           >
             <span
-              className={`text-[10px] uppercase tracking-widest font-semibold font-mono ${codeHeaderTextClass}`}
+              className={`text-ov-10 uppercase tracking-widest font-semibold font-mono ${codeHeaderTextClass}`}
             >
               {resolved || 'CODE'}
             </span>
@@ -1034,7 +1040,7 @@ export const StreamingHighlightedCode = React.memo(
                   paddingRight: '1.2em',
                   color: codeLineNumberColor,
                   textAlign: 'right',
-                  fontSize: '11px',
+                  fontSize: 'calc(11px * var(--ov-text, 1))',
                   userSelect: 'none',
                   flexShrink: 0,
                 }}
@@ -1259,13 +1265,13 @@ const MessageRow = React.memo(
         ? 'max-w-[85%] p-0'
         : 'max-w-[85%] px-4 py-3';
     return (
-      <div className="w-full min-w-0" {...(isCodeMsg ? { 'data-code-msg': 'true' } : {})}>
+      <div className="w-full min-w-0" data-msg-id={msg.id} {...(isCodeMsg ? { 'data-code-msg': 'true' } : {})}>
         <div
           className={`flex min-w-0 ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
         >
           <div
             className={`
-              min-w-0 ${bubbleMaxClass} text-[15px] leading-relaxed relative group ${
+              min-w-0 ${bubbleMaxClass} text-ov-15 leading-relaxed relative group ${
                 /* whitespace-pre-wrap must NOT sit on the system bubble: white-space
                    inherits, and system messages render markdown whose renderers
                    (react-markdown AND marked) emit literal "\n" text nodes BETWEEN
@@ -1290,7 +1296,7 @@ const MessageRow = React.memo(
                   ? 'overlay-text-primary font-normal'
                   : ''
               }
-              ${msg.role === 'interviewer' ? 'overlay-text-muted italic pl-0 text-[14px]' : ''}
+              ${msg.role === 'interviewer' ? 'overlay-text-muted italic pl-0 text-ov-14' : ''}
             `}
             style={undefined}
           >
@@ -1914,6 +1920,16 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   // handler; the paired `showJumpToLatest` state below is what actually
   // drives the "jump to latest" pill's visibility re-render.
   const autoScrollSuppressedForMsgIdRef = useRef<string | null>(null);
+  // Settings › Overlay › "Keep the answer's start in view" (#854): the id of
+  // the answer the user asked for whose first line the follow stops at, or
+  // null to follow the bottom. Set where a user-started answer gets its
+  // placeholder (prepareIntelligenceStreamPlaceholder, beginDirectAssist).
+  // Dropped when the reader scrolls either way (armAutoScrollInterrupt), by
+  // the pill, scrollToLatest and the resets (releaseAnswerStartHold), and when
+  // another stream takes over (followTargetFor); never by resumeAutoScroll,
+  // which the messages effect calls on every update. Every follow write reads
+  // it through followTargetFor.
+  const answerStartHoldIdRef = useRef<string | null>(null);
   // Scroll-headroom reservation. Independent of the suppression flag itself:
   // even with suppression correctly armed, a code-block width transition
   // growing scrollContainerRef's clientHeight can shrink the max scrollable
@@ -1968,6 +1984,10 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     const alreadySuppressed = isAutoScrollSuppressedFor(autoScrollSuppressedForMsgIdRef.current);
     const streamingId = streamingMsgIdRef.current;
     autoScrollSuppressedForMsgIdRef.current = suppressionKeyForArm(streamingId);
+    // The reader took over: a held answer start (#854) ends here, so whatever
+    // hands control back (the bottom, the pill) resumes the bottom follow
+    // instead of jumping the view back up to that start.
+    answerStartHoldIdRef.current = null;
     // Reading elsewhere: let the browser's scroll anchoring hold the spot
     // when a row above it changes height (see resumeAutoScroll).
     if (scrollContainerRef.current) scrollContainerRef.current.style.overflowAnchor = '';
@@ -2023,18 +2043,68 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     return resized;
   }, []);
 
+  // Where every follow write puts scrollTop: the bottom, or with a held answer
+  // (#854) the bottom only until that answer's first line reaches the top of
+  // the view. A held answer whose row is not mounted (not yet, or discarded)
+  // follows the bottom; one overtaken by another stream is dropped
+  // (answerStartHoldState).
+  const followTargetFor = useCallback((c: HTMLElement): number => {
+    const max = c.scrollHeight - c.clientHeight;
+    const holdId = answerStartHoldIdRef.current;
+    const state = answerStartHoldState({ holdId, streamingId: streamingMsgIdRef.current });
+    if (state === 'stale') answerStartHoldIdRef.current = null;
+    if (state !== 'active' || holdId === null) return Math.max(0, max);
+    const row = c.querySelector<HTMLElement>(`[data-msg-id="${CSS.escape(holdId)}"]`);
+    if (!row) return Math.max(0, max);
+    const anchorTop = row.getBoundingClientRect().top - c.getBoundingClientRect().top + c.scrollTop;
+    return answerStartFollowTarget({ maxScroll: max, anchorTop });
+  }, []);
+
+  // The held answer's first line is what stops the follow right now, i.e. the
+  // answer has grown past the view and there is newer text below.
+  const isAnswerStartHoldBinding = useCallback(
+    (c: HTMLElement) => followTargetFor(c) < c.scrollHeight - c.clientHeight - 1,
+    [followTargetFor],
+  );
+
+  const releaseAnswerStartHold = useCallback(() => {
+    answerStartHoldIdRef.current = null;
+  }, []);
+
+  // The reader moved down past a held answer's start: leave the view where
+  // they put it, held like a scroll-up (which also drops the hold) with the
+  // pill shown, so reaching the bottom or the pill resumes the ordinary
+  // bottom follow. The pill shows even after the answer finished: the newer
+  // text below is what it leads to.
+  const detachFromAnswerStart = useCallback(() => {
+    armAutoScrollInterrupt();
+    setJumpToLatestVisible(true);
+  }, [armAutoScrollInterrupt, setJumpToLatestVisible]);
+
   const followStreamBottom = useCallback(() => {
     const c = scrollContainerRef.current;
     if (!c) return;
     if (isAutoScrollSuppressedFor(autoScrollSuppressedForMsgIdRef.current)) return;
     const max = c.scrollHeight - c.clientHeight;
-    if (detectExternalUpwardScroll({ scrollTop: c.scrollTop, lastScrollTop: lastScrollTopRef.current, maxScroll: max, viewportResized: noteViewportResize(c) })) {
+    const resized = noteViewportResize(c);
+    if (detectExternalUpwardScroll({ scrollTop: c.scrollTop, lastScrollTop: lastScrollTopRef.current, maxScroll: max, viewportResized: resized })) {
       armAutoScrollInterrupt();
       return;
     }
-    if (c.scrollTop < max) c.scrollTop = max;
+    const target = followTargetFor(c);
+    if (target < max - 1) {
+      if (detectExternalDownwardScroll({ scrollTop: c.scrollTop, lastScrollTop: lastScrollTopRef.current, viewportResized: resized })) {
+        detachFromAnswerStart();
+        return;
+      }
+      // Newer text is below the held start: keep the way down on screen.
+      setJumpToLatestVisible(true);
+      if (c.scrollTop !== target) c.scrollTop = target;
+    } else if (c.scrollTop < target) {
+      c.scrollTop = target;
+    }
     lastScrollTopRef.current = c.scrollTop;
-  }, [armAutoScrollInterrupt, noteViewportResize]);
+  }, [armAutoScrollInterrupt, noteViewportResize, followTargetFor, detachFromAnswerStart, setJumpToLatestVisible]);
 
   // Auto-scroll to bottom on every messages update, unless a scroll-up
   // interrupt is currently active for this message (see isAutoScrollSuppressed
@@ -2058,6 +2128,9 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     // A scroll-up that no input path announced (see armAutoScrollInterrupt)
     // still shows up as scrollTop sitting below our last write — adopt it here
     // rather than overwrite it.
+    // Looked at only when not held, as before #854: whoever looks first
+    // consumes a resize (noteViewportResize).
+    const resized = c && !isAutoScrollSuppressed() ? noteViewportResize(c) : false;
     if (
       c &&
       !isAutoScrollSuppressed() &&
@@ -2065,10 +2138,20 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         scrollTop: c.scrollTop,
         lastScrollTop: lastScrollTopRef.current,
         maxScroll: c.scrollHeight - c.clientHeight,
-        viewportResized: noteViewportResize(c),
+        viewportResized: resized,
       })
     ) {
       armAutoScrollInterrupt();
+    }
+    // A held answer (#854) the reader scrolled down from by a channel that did
+    // not announce itself (a held key, the global-shortcut scroll).
+    if (
+      c &&
+      !isAutoScrollSuppressed() &&
+      isAnswerStartHoldBinding(c) &&
+      detectExternalDownwardScroll({ scrollTop: c.scrollTop, lastScrollTop: lastScrollTopRef.current, viewportResized: resized })
+    ) {
+      detachFromAnswerStart();
     }
     if (isAutoScrollSuppressed()) {
       // Content changed while the user is reading elsewhere: leave the view
@@ -2080,10 +2163,14 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     // left over from a prior message and resume following the stream.
     resumeAutoScroll();
     if (c) {
-      c.scrollTop = c.scrollHeight - c.clientHeight;
+      const target = followTargetFor(c);
+      c.scrollTop = target;
       lastScrollTopRef.current = c.scrollTop;
+      // Held at an answer's start (#854) with newer text below: the pill is
+      // the way down.
+      if (target < c.scrollHeight - c.clientHeight - 1) setJumpToLatestVisible(true);
     }
-  }, [messages, setJumpToLatestVisible, isAutoScrollSuppressed, armAutoScrollInterrupt, resumeAutoScroll, noteViewportResize]);
+  }, [messages, setJumpToLatestVisible, isAutoScrollSuppressed, armAutoScrollInterrupt, resumeAutoScroll, noteViewportResize, followTargetFor, isAnswerStartHoldBinding, detachFromAnswerStart]);
 
   const hasActiveSystemAnswer = useMemo(
     () =>
@@ -2168,6 +2255,11 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       markStealthAllSelected(false);
     }
   }, [stealthTapActive, inputValue, markStealthAllSelected]);
+  // Settings › Overlay › "Text size" (overlayTextSize.ts): the size of what is
+  // read and typed here. It changes how tall the content is and nothing about
+  // how the panel follows it: widths, scroll limits and curves are the same at
+  // every size.
+  const overlayTextSize = useOverlayTextSize();
   const stealthTapActiveRef = useRef<boolean>(false);
   const caretMirrorRef = useRef<HTMLDivElement>(null);
   // While the stealth hook is engaged the input is never DOM-focused (always
@@ -2175,14 +2267,15 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   // text is appended: a sentence longer than the box stays pinned to its start
   // and the drawn caret runs off past the right edge. Scroll the input to its
   // end and give the caret mirror the same offset, so the glyphs and the caret
-  // shift together and the caret stays on the last character.
+  // shift together and the caret stays on the last character. A new text size
+  // changes the line's width, so it runs again for that.
   useLayoutEffect(() => {
     const input = textInputRef.current;
     const mirror = caretMirrorRef.current;
     if (!stealthTapActive || !input || !mirror) return;
     input.scrollLeft = input.scrollWidth;
     mirror.scrollLeft = input.scrollLeft;
-  }, [stealthTapActive, inputValue]);
+  }, [stealthTapActive, inputValue, overlayTextSize]);
   // True when the click-to-engage stealth path is safe. False when an IME
   // (Pinyin / Hangul / Kanji / …) is enabled in macOS HIToolbox: the tap
   // captures below the IME so composition would never reach the chat box.
@@ -2584,7 +2677,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       standard: {
         img: MarkdownImage,
         p: ({ node, ...props }: any) => (
-          <p className="mb-[2.5px] last:mb-0 leading-[1.45] text-[14px] whitespace-pre-wrap" {...props} />
+          <p className="mb-[2.5px] last:mb-0 leading-[1.45] text-ov-14 whitespace-pre-wrap" {...props} />
         ),
         strong: ({ node, ...props }: any) => (
           <strong className="font-semibold overlay-hotword" {...props} />
@@ -2593,12 +2686,12 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
           <em className="italic opacity-90 overlay-text-secondary" {...props} />
         ),
         ul: ({ node, ...props }: any) => (
-          <ul className="list-disc ml-4 mt-[2.5px] mb-[2.5px] space-y-0 leading-[1.45] text-[14px]" {...props} />
+          <ul className="list-disc ml-ov-4 mt-[2.5px] mb-[2.5px] space-y-0 leading-[1.45] text-ov-14" {...props} />
         ),
         ol: ({ node, ...props }: any) => (
-          <ol className="list-decimal ml-4 mt-[2.5px] mb-[2.5px] space-y-0 leading-[1.45] text-[14px]" {...props} />
+          <ol className="list-decimal ml-ov-4 mt-[2.5px] mb-[2.5px] space-y-0 leading-[1.45] text-ov-14" {...props} />
         ),
-        li: ({ node, ...props }: any) => <li className="pl-1 mb-[2.5px] last:mb-0 leading-[1.45] text-[14px]" {...props} />,
+        li: ({ node, ...props }: any) => <li className="pl-1 mb-[2.5px] last:mb-0 leading-[1.45] text-ov-14" {...props} />,
         code: ({ node, className, children, ...props }: any) => {
           const match = /language-([\w+#-]+)/.exec(className || '');
           const isBlock = isBlockCode(className, String(children));
@@ -2624,7 +2717,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
           }
           return (
             <code
-              className={`overlay-inline-code-surface rounded px-1 py-0.5 text-[13px] font-mono ${isLightSurface ? 'text-slate-800' : ''}`}
+              className={`overlay-inline-code-surface rounded px-1 py-0.5 text-ov-13 font-mono ${isLightSurface ? 'text-slate-800' : ''}`}
               {...props}
             >
               {children}
@@ -2643,7 +2736,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       codeText: {
         img: MarkdownImage,
         p: ({ node, ...props }: any) => (
-          <p className="mb-[2.5px] last:mb-0 leading-[1.45] whitespace-pre-wrap text-[14px]" {...props} />
+          <p className="mb-[2.5px] last:mb-0 leading-[1.45] whitespace-pre-wrap text-ov-14" {...props} />
         ),
         strong: ({ node, ...props }: any) => (
           <strong className="font-bold opacity-100 overlay-text-strong" {...props} />
@@ -2652,24 +2745,24 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
           <em className="italic overlay-text-secondary" {...props} />
         ),
         ul: ({ node, ...props }: any) => (
-          <ul className="list-disc ml-4 mt-[2.5px] mb-[2.5px] space-y-0 leading-[1.45] text-[14px]" {...props} />
+          <ul className="list-disc ml-ov-4 mt-[2.5px] mb-[2.5px] space-y-0 leading-[1.45] text-ov-14" {...props} />
         ),
         ol: ({ node, ...props }: any) => (
-          <ol className="list-decimal ml-4 mt-[2.5px] mb-[2.5px] space-y-0 leading-[1.45] text-[14px]" {...props} />
+          <ol className="list-decimal ml-ov-4 mt-[2.5px] mb-[2.5px] space-y-0 leading-[1.45] text-ov-14" {...props} />
         ),
-        li: ({ node, ...props }: any) => <li className="pl-1 mb-[2.5px] last:mb-0 leading-[1.45] text-[14px]" {...props} />,
+        li: ({ node, ...props }: any) => <li className="pl-1 mb-[2.5px] last:mb-0 leading-[1.45] text-ov-14" {...props} />,
         h1: ({ node, ...props }: any) => (
-          <h1 className="text-[15px] font-bold mb-[2.5px] mt-1.5 leading-[1.45] overlay-text-strong uppercase tracking-wide" {...props} />
+          <h1 className="text-ov-15 font-bold mb-[2.5px] mt-1.5 leading-[1.45] overlay-text-strong uppercase tracking-wide" {...props} />
         ),
         h2: ({ node, ...props }: any) => (
-          <h2 className="text-[13px] font-bold mb-[2.5px] mt-1 leading-[1.45] overlay-text-strong uppercase tracking-wide" {...props} />
+          <h2 className="text-ov-13 font-bold mb-[2.5px] mt-1 leading-[1.45] overlay-text-strong uppercase tracking-wide" {...props} />
         ),
         h3: ({ node, ...props }: any) => (
-          <h3 className="text-[13px] font-semibold mb-[2.5px] mt-1 leading-[1.45] overlay-text-primary" {...props} />
+          <h3 className="text-ov-13 font-semibold mb-[2.5px] mt-1 leading-[1.45] overlay-text-primary" {...props} />
         ),
         code: ({ node, ...props }: any) => (
           <code
-            className="overlay-inline-code-surface rounded px-1 py-0.5 text-[13px] font-mono whitespace-pre-wrap"
+            className="overlay-inline-code-surface rounded px-1 py-0.5 text-ov-13 font-mono whitespace-pre-wrap"
             {...props}
           />
         ),
@@ -2690,7 +2783,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       },
       whatToAnswerText: {
         img: MarkdownImage,
-        p: ({ node, ...props }: any) => <p className="mb-[2.5px] last:mb-0 leading-[1.45] text-[14px] whitespace-pre-wrap" {...props} />,
+        p: ({ node, ...props }: any) => <p className="mb-[2.5px] last:mb-0 leading-[1.45] text-ov-14 whitespace-pre-wrap" {...props} />,
         strong: ({ node, ...props }: any) => (
           <strong
             className="font-semibold overlay-hotword"
@@ -2704,49 +2797,49 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
           />
         ),
         ul: ({ node, ...props }: any) => (
-          <ul className="list-disc ml-4 mt-[2.5px] mb-[2.5px] space-y-0 leading-[1.45] text-[14px]" {...props} />
+          <ul className="list-disc ml-ov-4 mt-[2.5px] mb-[2.5px] space-y-0 leading-[1.45] text-ov-14" {...props} />
         ),
         ol: ({ node, ...props }: any) => (
-          <ol className="list-decimal ml-4 mt-[2.5px] mb-[2.5px] space-y-0 leading-[1.45] text-[14px]" {...props} />
+          <ol className="list-decimal ml-ov-4 mt-[2.5px] mb-[2.5px] space-y-0 leading-[1.45] text-ov-14" {...props} />
         ),
-        li: ({ node, ...props }: any) => <li className="pl-1 mb-[2.5px] last:mb-0 leading-[1.45] text-[14px]" {...props} />,
+        li: ({ node, ...props }: any) => <li className="pl-1 mb-[2.5px] last:mb-0 leading-[1.45] text-ov-14" {...props} />,
       },
       recapText: {
         img: MarkdownImage,
-        p: ({ node, ...props }: any) => <p className="mb-[2.5px] last:mb-0 leading-[1.45] text-[14px] whitespace-pre-wrap" {...props} />,
+        p: ({ node, ...props }: any) => <p className="mb-[2.5px] last:mb-0 leading-[1.45] text-ov-14 whitespace-pre-wrap" {...props} />,
         strong: ({ node, ...props }: any) => (
           <strong
             className="font-bold opacity-100 overlay-text-strong"
             {...props}
           />
         ),
-        ul: ({ node, ...props }: any) => <ul className="list-disc ml-4 mt-[2.5px] mb-[2.5px] space-y-0 leading-[1.45] text-[14px]" {...props} />,
-        li: ({ node, ...props }: any) => <li className="pl-1 mb-[2.5px] last:mb-0 leading-[1.45] text-[14px]" {...props} />,
+        ul: ({ node, ...props }: any) => <ul className="list-disc ml-ov-4 mt-[2.5px] mb-[2.5px] space-y-0 leading-[1.45] text-ov-14" {...props} />,
+        li: ({ node, ...props }: any) => <li className="pl-1 mb-[2.5px] last:mb-0 leading-[1.45] text-ov-14" {...props} />,
       },
       followUpQuestionsText: {
         img: MarkdownImage,
-        p: ({ node, ...props }: any) => <p className="mb-[2.5px] last:mb-0 leading-[1.45] text-[14px] whitespace-pre-wrap" {...props} />,
+        p: ({ node, ...props }: any) => <p className="mb-[2.5px] last:mb-0 leading-[1.45] text-ov-14 whitespace-pre-wrap" {...props} />,
         strong: ({ node, ...props }: any) => (
           <strong
             className="font-bold opacity-100 overlay-text-strong"
             {...props}
           />
         ),
-        ul: ({ node, ...props }: any) => <ol className="list-decimal ml-4 mt-[2.5px] mb-[2.5px] space-y-0 leading-[1.45] text-[14px]" {...props} />,
-        ol: ({ node, ...props }: any) => <ol className="list-decimal ml-4 mt-[2.5px] mb-[2.5px] space-y-0 leading-[1.45] text-[14px]" {...props} />,
-        li: ({ node, ...props }: any) => <li className="pl-1 mb-[2.5px] last:mb-0 leading-[1.45] text-[14px]" {...props} />,
+        ul: ({ node, ...props }: any) => <ol className="list-decimal ml-ov-4 mt-[2.5px] mb-[2.5px] space-y-0 leading-[1.45] text-ov-14" {...props} />,
+        ol: ({ node, ...props }: any) => <ol className="list-decimal ml-ov-4 mt-[2.5px] mb-[2.5px] space-y-0 leading-[1.45] text-ov-14" {...props} />,
+        li: ({ node, ...props }: any) => <li className="pl-1 mb-[2.5px] last:mb-0 leading-[1.45] text-ov-14" {...props} />,
       },
       shortenText: {
         img: MarkdownImage,
-        p: ({ node, ...props }: any) => <p className="mb-[2.5px] last:mb-0 leading-[1.45] text-[14px] whitespace-pre-wrap" {...props} />,
+        p: ({ node, ...props }: any) => <p className="mb-[2.5px] last:mb-0 leading-[1.45] text-ov-14 whitespace-pre-wrap" {...props} />,
         strong: ({ node, ...props }: any) => (
           <strong
             className="font-semibold overlay-hotword"
             {...props}
           />
         ),
-        ul: ({ node, ...props }: any) => <ul className="list-disc ml-4 mt-[2.5px] mb-[2.5px] space-y-0 leading-[1.45] text-[14px]" {...props} />,
-        li: ({ node, ...props }: any) => <li className="pl-1 mb-[2.5px] last:mb-0 leading-[1.45] text-[14px]" {...props} />,
+        ul: ({ node, ...props }: any) => <ul className="list-disc ml-ov-4 mt-[2.5px] mb-[2.5px] space-y-0 leading-[1.45] text-ov-14" {...props} />,
+        li: ({ node, ...props }: any) => <li className="pl-1 mb-[2.5px] last:mb-0 leading-[1.45] text-ov-14" {...props} />,
       },
     }),
     [isLightSurface],
@@ -2999,6 +3092,63 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   // fresh auto-behaviour. NOT cleared on scroll (that would spring it back open
   // the moment the user nudges the wheel — the exact fight we're killing).
   const manualWidthOverrideRef = useRef<number | null>(null);
+  // A size picked while the chat is open makes every row taller or shorter in
+  // one step. The view keeps its place: still at the newest text (or a held
+  // answer's start, #854) if it was following, else at the same spot of the row
+  // the reader had at the top. The place is noted when the pick arrives, before
+  // React redraws, because the new layout no longer says where the view was.
+  const textSizePlaceRef = useRef<'follow' | { row: Element; part: number } | null>(null);
+  useEffect(() => subscribeOverlayTextSize(() => {
+    const c = scrollContainerRef.current;
+    textSizePlaceRef.current = null;
+    if (!c) return;
+    const atEnd = c.scrollHeight - (c.scrollTop + c.clientHeight) <= 8;
+    if (!isAutoScrollSuppressed() && (atEnd || isAnswerStartHoldBinding(c))) {
+      textSizePlaceRef.current = 'follow';
+      return;
+    }
+    const top = c.getBoundingClientRect().top;
+    for (const row of Array.from(c.querySelectorAll('[data-msg-id]'))) {
+      const box = row.getBoundingClientRect();
+      if (box.bottom <= top || box.height <= 0) continue;
+      textSizePlaceRef.current = { row, part: (top - box.top) / box.height };
+      return;
+    }
+  }), [isAutoScrollSuppressed, isAnswerStartHoldBinding]);
+  useLayoutEffect(() => {
+    const place = textSizePlaceRef.current;
+    textSizePlaceRef.current = null;
+    if (!place) return;
+    const keep = () => {
+      const c = scrollContainerRef.current;
+      if (!c) return;
+      if (place === 'follow') {
+        if (isAutoScrollSuppressed()) return;
+        const target = followTargetFor(c);
+        c.scrollTop = target;
+        // Held at an answer's start (#854): the pill is there when the answer
+        // now runs past the view, and gone when all of it fits.
+        setJumpToLatestVisible(target < c.scrollHeight - c.clientHeight - 1);
+      } else {
+        const box = place.row.getBoundingClientRect();
+        c.scrollTop += box.top + place.part * box.height - c.getBoundingClientRect().top;
+      }
+      // Our own write, so it does not read as the user scrolling.
+      lastScrollTopRef.current = c.scrollTop;
+    };
+    // The question box changed height with the text, and the chat's limit is
+    // measured again from it on the next frame.
+    const settled = () => {
+      if (place === 'follow') return keep();
+      // Shorter text can bring a reader who had scrolled up to the newest line.
+      // That is the bottom reached by hand: follow the next answer again.
+      const c = scrollContainerRef.current;
+      if (c && isAutoScrollSuppressed() && c.scrollHeight - c.clientHeight - c.scrollTop <= 2) resumeAutoScroll();
+    };
+    keep();
+    let raf = requestAnimationFrame(() => { raf = requestAnimationFrame(settled); });
+    return () => cancelAnimationFrame(raf);
+  }, [overlayTextSize, isAutoScrollSuppressed, followTargetFor, resumeAutoScroll, setJumpToLatestVisible]);
   // Settings → Advanced → "Keep overlay size" (overlaySizeSetting.ts), on by
   // default: the width a code answer opened, a width set with the resize button
   // and a dragged height all stay for the next answers. Off: the overlay narrows
@@ -4191,7 +4341,8 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     if (!wasAtBottomRef.current) return;
     const c = scrollContainerRef.current;
     if (c) {
-      c.scrollTop = c.scrollHeight - c.clientHeight;
+      // The bottom, or a held answer's start (#854).
+      c.scrollTop = followTargetFor(c);
       // Keep the interrupt-detection ref (see the scroll listener below)
       // in sync with this programmatic write. Without this, a width/height
       // transition that SHRINKS scrollHeight (e.g. a code block collapsing
@@ -4201,7 +4352,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       // arm auto-scroll suppression mid-stream.
       lastScrollTopRef.current = c.scrollTop;
     }
-  }, []);
+  }, [followTargetFor]);
 
   // Sibling of pinScrollBottomIfNeeded for the OPPOSITE case: called from the
   // same per-frame site, active exactly when the user has an armed interrupt
@@ -4249,7 +4400,9 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         // wasAtBottomRef purely from raw distance, and pinScrollBottomIfNeeded
         // would then fight the user's scroll-up for the transition's whole
         // duration regardless of the suppression ref being armed elsewhere.
-        wasAtBottomRef.current = distanceFromBottom <= 8 && !isAutoScrollSuppressed();
+        // Held at an answer's start (#854) counts as following: the pin then
+        // keeps that first line in place while the reflow moves it.
+        wasAtBottomRef.current = (distanceFromBottom <= 8 || isAnswerStartHoldBinding(container)) && !isAutoScrollSuppressed();
       }
 
       // No meaningful width change: nothing to animate, no native resize.
@@ -4470,6 +4623,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       pinScrollBottomIfNeeded,
       reserveScrollHeadroomIfNeeded,
       isAutoScrollSuppressed,
+      isAnswerStartHoldBinding,
       syncViewportHeightToContent,
     ],
   );
@@ -5379,17 +5533,35 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     if (!container) return;
     const distanceFromBottom =
       container.scrollHeight - (container.scrollTop + container.clientHeight);
-    const delta = container.scrollTop - lastScrollTopRef.current;
+    const previousScrollTop = lastScrollTopRef.current;
+    const delta = container.scrollTop - previousScrollTop;
     lastScrollTopRef.current = container.scrollTop;
     const transitionInFlight = Date.now() < heightReportSuppressedUntilRef.current;
+    const viewportResized = noteViewportResize(container);
+    const alreadySuppressed = isAutoScrollSuppressed();
 
     const decision = decideScrollInterrupt({
       delta,
       distanceFromBottom,
-      alreadySuppressed: isAutoScrollSuppressed(),
+      alreadySuppressed,
       transitionInFlight,
-      viewportResized: noteViewportResize(container),
+      viewportResized,
     });
+
+    // Held at an answer's start (#854). Our own writes resync
+    // lastScrollTopRef before this event arrives, so a rise is the reader.
+    if (!alreadySuppressed && isAnswerStartHoldBinding(container)) {
+      if (decision === 're-arm') {
+        // Down to the newest text by hand: follow the bottom from here on.
+        releaseAnswerStartHold();
+        resumeAutoScroll();
+        return;
+      }
+      if (detectExternalDownwardScroll({ scrollTop: container.scrollTop, lastScrollTop: previousScrollTop, viewportResized })) {
+        detachFromAnswerStart();
+        return;
+      }
+    }
 
     if (decision === 'arm') {
       // User-initiated upward scroll (our own auto-scroll writes only ever
@@ -5407,7 +5579,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       // message.
       resumeAutoScroll();
     }
-  }, [armAutoScrollInterrupt, resumeAutoScroll, isAutoScrollSuppressed, noteViewportResize]);
+  }, [armAutoScrollInterrupt, resumeAutoScroll, isAutoScrollSuppressed, noteViewportResize, isAnswerStartHoldBinding, releaseAnswerStartHold, detachFromAnswerStart]);
 
   // A wheel gesture on the chat, from any element that feeds it — the
   // container's own listener and the edge strip that forwards to it. Raw input,
@@ -5436,10 +5608,21 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       if (deltaY > 0) {
         const distanceFromBottom =
           container.scrollHeight - (container.scrollTop + container.clientHeight);
+        // Held at an answer's start (#854): a wheel down is the reader taking
+        // over. Near the bottom, follow the bottom; elsewhere, stay put.
+        if (!isAutoScrollSuppressed() && isAnswerStartHoldBinding(container)) {
+          if (distanceFromBottom <= 28) {
+            releaseAnswerStartHold();
+            resumeAutoScroll();
+          } else {
+            detachFromAnswerStart();
+          }
+          return;
+        }
         if (distanceFromBottom <= 28) resumeAutoScroll();
       }
     },
-    [armAutoScrollInterrupt, resumeAutoScroll],
+    [armAutoScrollInterrupt, resumeAutoScroll, isAutoScrollSuppressed, isAnswerStartHoldBinding, releaseAnswerStartHold, detachFromAnswerStart],
   );
 
   // "Jump to latest" pill click handler — the ONE place `behavior: 'smooth'`
@@ -5448,10 +5631,12 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   // restart the animation each time and never reach bottom. Under Reduce
   // Motion (macOS) / animations off (Windows) it jumps instead, as Apple asks.
   const handleJumpToLatest = useCallback(() => {
+    // Also the way out of a held answer's start (#854): follow the bottom.
+    releaseAnswerStartHold();
     resumeAutoScroll();
     const c = scrollContainerRef.current;
     if (c) c.scrollTo({ top: c.scrollHeight, behavior: prefersReducedMotionRef.current ? 'auto' : 'smooth' });
-  }, [resumeAutoScroll]);
+  }, [resumeAutoScroll, releaseAnswerStartHold]);
 
   // "Show me the newest thing": the user just sent something, or otherwise
   // asked to be at the bottom. Replaces six bare messagesEndRef.scrollIntoView
@@ -5461,16 +5646,20 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   // Hands control back synchronously (so the messages effect for the row that
   // was just appended already follows), then settles once layout has caught up.
   const scrollToLatest = useCallback(() => {
+    // The newest thing replaces any held answer start (#854). The late settle
+    // goes through followTargetFor, so an answer that starts within those
+    // 50 ms and is held keeps its start in view.
+    releaseAnswerStartHold();
     resumeAutoScroll();
     const settle = () => {
       const c = scrollContainerRef.current;
       if (!c || isAutoScrollSuppressedFor(autoScrollSuppressedForMsgIdRef.current)) return;
-      c.scrollTop = c.scrollHeight - c.clientHeight;
+      c.scrollTop = followTargetFor(c);
       lastScrollTopRef.current = c.scrollTop;
     };
     settle();
     setTimeout(settle, 50);
-  }, [resumeAutoScroll]);
+  }, [resumeAutoScroll, releaseAnswerStartHold, followTargetFor]);
 
   // (Re)attach the scroll listener whenever the scroll container mounts.
   // The OUTER shell (the always-mounted `data-shell-root` motion.div) now
@@ -5765,11 +5954,11 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       // have remounted while hidden, and the user can have detached since.
       const live = scrollContainerRef.current;
       if (!live || isAutoScrollSuppressed()) return;
-      live.scrollTop = live.scrollHeight - live.clientHeight;
+      live.scrollTop = followTargetFor(live);
       lastScrollTopRef.current = live.scrollTop;
     });
     return () => cancelAnimationFrame(rafId);
-  }, [isExpanded, isAutoScrollSuppressed]);
+  }, [isExpanded, isAutoScrollSuppressed, followTargetFor]);
 
   // Keyboard shortcut to toggle expanded state (via Main Process)
   useEffect(() => {
@@ -5837,6 +6026,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       chatStreamSourceRef.current = null;
       requestStartTimeRef.current = null;
       // A hold left over from the last meeting must not carry into this one.
+      releaseAnswerStartHold();
       resumeAutoScroll();
       setMessages([]);
       // A parked answer of the last meeting must not catch the new meeting's
@@ -7336,6 +7526,15 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     // idempotent append-by-id path in finalizeStreamingByIntentMessages —
     // creates the row with this id so the late mount finds and merges instead
     // of duplicating.
+    // An answer the reader did not ask for (Auto Answer) arrives while they
+    // are held at the start of one they did (#854): keep the view where it is
+    // and raise the pill, as for a reader who scrolled up (#723), instead of
+    // letting the stale hold fall back to the bottom.
+    const heldContainer = scrollContainerRef.current;
+    if (heldContainer && !isAutoScrollSuppressedFor(autoScrollSuppressedForMsgIdRef.current) && isAnswerStartHoldBinding(heldContainer)) {
+      armAutoScrollInterrupt();
+      setJumpToLatestVisible(true);
+    }
     const reservedId = genMessageId();
     streamingMsgIdRef.current = reservedId;
     streamingIntentRef.current = intent;
@@ -7385,7 +7584,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     // New stream: start the reveal ticker fresh (the pacer resets inside
     // ensureRevealTicker since reservedId != the previous msgId).
     ensureRevealTicker(reservedId);
-  }, [ensureRevealTicker, startTransition, SHELL_WIDTH_EXPANDED, appendParkedToken, parkActiveStream]);
+  }, [ensureRevealTicker, startTransition, SHELL_WIDTH_EXPANDED, appendParkedToken, parkActiveStream, isAnswerStartHoldBinding, armAutoScrollInterrupt, setJumpToLatestVisible]);
 
   // registerStreamingNode: ref-callback wired to the streaming bubble's div.
   // Called by React when the node mounts/unmounts.
@@ -7860,6 +8059,9 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     };
     activeDirectAssistRef.current = active;
     streamingMsgIdRef.current = placeholderId;
+    // Settings › Overlay › "Keep the answer's start in view" (#854). Off, this
+    // also drops a hold left by an earlier answer.
+    answerStartHoldIdRef.current = getKeepAnswerStartInView() ? placeholderId : null;
     streamingIntentRef.current = 'chat';
     streamingTextRef.current = '';
     streamingNodeRef.current = null;
@@ -7965,6 +8167,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     cancelActiveChatStream();
     diagramRepairBlockedRef.current.clear();
     previousDiagramRef.current = null;
+    releaseAnswerStartHold();
     resumeAutoScroll();
     setMessages([]);
     answerPanelPinnedRef.current = false;
@@ -7972,7 +8175,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     lastManualSubmitRef.current = null;
     manualSubmitInFlightRef.current = false;
     directAssistHistoryRef.current = [];
-  }, [cancelActiveChatStream, resumeAutoScroll]);
+  }, [cancelActiveChatStream, resumeAutoScroll, releaseAnswerStartHold]);
 
   const finalizeStreamingByIntent = useCallback(
     (intent: string, text: string) => {
@@ -8122,6 +8325,8 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       resumeAutoScroll();
       const placeholderId = genMessageId();
       streamingMsgIdRef.current = placeholderId;
+      // Settings › Overlay › "Keep the answer's start in view" (#854).
+      answerStartHoldIdRef.current = getKeepAnswerStartInView() ? placeholderId : null;
       streamingIntentRef.current = intent;
       streamingTextRef.current = '';
       streamingNodeRef.current = null;
@@ -9312,6 +9517,11 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     }
     legacyIntelligenceTombstonedRef.current = false;
     liveAnswerGenIdRef.current = null;
+    // Code Hint opens no placeholder: its answer arrives through queueToken's
+    // first-token path, which keeps a held answer start in view for Auto
+    // Answer (#854). Drop an earlier answer's hold here so the hint the user
+    // asked for is followed, as it was before that setting.
+    releaseAnswerStartHold();
     setIsExpanded(true);
     setIsProcessing(true);
     pinAnswerPanel();
@@ -10254,6 +10464,8 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         desktopChatRowsRef.current.add(placeholderId);
         newestChatRowRef.current = placeholderId;
         streamingMsgIdRef.current = placeholderId;
+        // Settings › Overlay › "Keep the answer's start in view" (#854).
+        answerStartHoldIdRef.current = getKeepAnswerStartInView() ? placeholderId : null;
         streamingIntentRef.current = 'chat';
         streamingTextRef.current = '';
         streamingNodeRef.current = null;
@@ -10562,6 +10774,8 @@ Provide only the answer, nothing else.`;
     desktopChatRowsRef.current.add(placeholderId);
     newestChatRowRef.current = placeholderId;
     streamingMsgIdRef.current = placeholderId;
+    // Settings › Overlay › "Keep the answer's start in view" (#854).
+    answerStartHoldIdRef.current = getKeepAnswerStartInView() ? placeholderId : null;
     streamingIntentRef.current = 'chat';
     streamingTextRef.current = '';
     streamingNodeRef.current = null;
@@ -10691,8 +10905,9 @@ Provide only the answer, nothing else.`;
       }
       prepareIntelligenceStreamPlaceholder('recap');
       // A button saved before its contract was written runs on the user's own words.
+      // The description always goes too: the contract is short and can drop details.
       const instruction = button.instruction || button.prompt;
-      const result = await window.electronAPI.generateCustomButton?.({ name: button.name, instruction, imagePaths, readMinutes: overlayCustomReadMinutes(button.prompt) });
+      const result = await window.electronAPI.generateCustomButton?.({ name: button.name, instruction, description: button.prompt, imagePaths, readMinutes: overlayCustomReadMinutes(button.prompt) });
       if (!result?.text) discardEmptyPlaceholder('recap');
     } catch (err) {
       discardEmptyPlaceholder('recap');
@@ -10854,10 +11069,10 @@ Provide only the answer, nothing else.`;
         return (
           <div
             key="parked-thinking"
-            className="w-full ai-response-card my-2.5 min-h-[24px] transition-opacity duration-200 markdown-content text-[14px] leading-relaxed natively-streaming-answer"
+            className="w-full ai-response-card my-2.5 min-h-[24px] transition-opacity duration-200 markdown-content text-ov-14 leading-relaxed natively-streaming-answer"
           >
             <div className="flex items-center min-h-[24px] py-0.5">
-              <span className="natively-thinking-label text-[13px]">{t('Thinking')}</span>
+              <span className="natively-thinking-label text-ov-13">{t('Thinking')}</span>
             </div>
           </div>
         );
@@ -10913,11 +11128,11 @@ Provide only the answer, nothing else.`;
           return (
             <div
               key="streaming-precode"
-              className="w-full ai-response-card my-2.5 min-h-[24px] transition-opacity duration-200 markdown-content whitespace-pre-wrap text-[14px] leading-relaxed natively-streaming-answer"
+              className="w-full ai-response-card my-2.5 min-h-[24px] transition-opacity duration-200 markdown-content whitespace-pre-wrap text-ov-14 leading-relaxed natively-streaming-answer"
             >
               {isThinking ? (
                 <div className="flex items-center min-h-[24px] py-0.5">
-                  <span className="natively-thinking-label text-[13px]">{t('Thinking')}</span>
+                  <span className="natively-thinking-label text-ov-13">{t('Thinking')}</span>
                 </div>
               ) : (
                 msg.text
@@ -10943,7 +11158,7 @@ Provide only the answer, nothing else.`;
             <div
               key="streaming"
               ref={(el) => registerStreamingNode(msg.id, el)}
-              className="w-full ai-response-card my-2.5 min-h-[24px] transition-opacity duration-200 markdown-content whitespace-pre-wrap text-[14px] leading-relaxed natively-streaming-answer"
+              className="w-full ai-response-card my-2.5 min-h-[24px] transition-opacity duration-200 markdown-content whitespace-pre-wrap text-ov-14 leading-relaxed natively-streaming-answer"
             >
               {/*
                * Shimmering "Thinking..." label INSIDE the streaming bubble. Renders
@@ -10978,7 +11193,7 @@ Provide only the answer, nothing else.`;
                */}
               {!msg.text && (
                 <div className="flex items-center min-h-[24px] py-0.5">
-                  <span className="natively-thinking-label text-[13px]">{t('Thinking')}</span>
+                  <span className="natively-thinking-label text-ov-13">{t('Thinking')}</span>
                 </div>
               )}
             </div>
@@ -10991,7 +11206,7 @@ Provide only the answer, nothing else.`;
         // never registering streamingMsgIdRef — see ragRevealTick above).
         if (msg.text) {
           return (
-            <div key="streaming" className="w-full ai-response-card my-2.5 transition-opacity duration-200 markdown-content whitespace-pre-wrap text-[14px] leading-relaxed">
+            <div key="streaming" className="w-full ai-response-card my-2.5 transition-opacity duration-200 markdown-content whitespace-pre-wrap text-ov-14 leading-relaxed">
               {msg.text}
             </div>
           );
@@ -11229,7 +11444,7 @@ Provide only the answer, nothing else.`;
             {/* Answer cards carry no copy button; the only copy action is
                 the code block's own (CodeBlockChrome, on the headerless dark
                 code theme). */}
-            <div className={`space-y-2 text-[14.5px] leading-relaxed${hasDiagram ? ' diagram-answer-parts' : ''}`}>
+            <div className={`space-y-2 text-ov-15 leading-relaxed${hasDiagram ? ' diagram-answer-parts' : ''}`}>
               {renderedParts}
               {codeGistLine ? <div className="overlay-gist-chip">{codeGistLine}</div> : null}
             </div>
@@ -11248,7 +11463,7 @@ Provide only the answer, nothing else.`;
       if (msg.intent === 'shorten') {
         return (
           <div className="w-full ai-response-card my-2.5 transition-opacity duration-200 relative group">
-            <div className="text-[14px] leading-relaxed markdown-content">
+            <div className="text-ov-14 leading-relaxed markdown-content">
               <ReactMarkdown
                 remarkPlugins={REMARK_PLUGINS}
                 rehypePlugins={REHYPE_PLUGINS}
@@ -11265,7 +11480,7 @@ Provide only the answer, nothing else.`;
       if (msg.intent === 'recap') {
         return (
           <div className="w-full ai-response-card my-2.5 transition-opacity duration-200 relative group">
-            <div className="text-[14px] leading-relaxed markdown-content">
+            <div className="text-ov-14 leading-relaxed markdown-content">
               <ReactMarkdown
                 remarkPlugins={REMARK_PLUGINS}
                 rehypePlugins={REHYPE_PLUGINS}
@@ -11282,7 +11497,7 @@ Provide only the answer, nothing else.`;
       if (msg.intent === 'follow_up_questions') {
         return (
           <div className="w-full ai-response-card my-2.5 transition-opacity duration-200 relative group">
-            <div className="text-[14px] leading-relaxed markdown-content">
+            <div className="text-ov-14 leading-relaxed markdown-content">
               <ReactMarkdown
                 remarkPlugins={REMARK_PLUGINS}
                 rehypePlugins={REHYPE_PLUGINS}
@@ -11302,7 +11517,7 @@ Provide only the answer, nothing else.`;
 
         return (
           <div className="w-full ai-response-card my-2.5 transition-opacity duration-200 relative group">
-            <div className="text-[14px] leading-relaxed">
+            <div className="text-ov-14 leading-relaxed">
               {parts.map((part, i) => {
                 if (part.startsWith('```')) {
                   // Robust matching: handles unclosed blocks for streaming (```...$)
@@ -11365,7 +11580,7 @@ Provide only the answer, nothing else.`;
       if (msg.role === 'system' && !msg.isNegotiationCoaching) {
         return (
           <div className="w-full ai-response-card my-2.5 transition-opacity duration-200 relative group">
-            <div className="text-[14px] leading-relaxed markdown-content">
+            <div className="text-ov-14 leading-relaxed markdown-content">
               <ReactMarkdown
                 remarkPlugins={REMARK_PLUGINS}
                 rehypePlugins={REHYPE_PLUGINS}
@@ -11611,6 +11826,27 @@ Provide only the answer, nothing else.`;
   // 'toggle-visibility' is NOT Global in default config (isGlobal: false), so it depends on focus.
   // So we MUST listen for them here.
 
+  // Active Window Screenshot (#849): one handler for the initial ref and the
+  // per-render update below. Tracked like takeScreenshot (a send pressed while
+  // it captures takes it along; src/lib/activeWindowShot.mjs). A failure
+  // expands the overlay, as an attached capture does: collapsed, the notice
+  // would expire unseen.
+  const activeWindowScreenshot = async () => {
+    try {
+      await runActiveWindowShot({
+        capture: () => window.electronAPI.takeActiveWindowScreenshot(),
+        pending: pendingShotsRef.current,
+        attach: handleScreenshotAttach,
+        failed: (error) => {
+          setIsExpanded(true);
+          setCaptureFallback({ kind: 'error', label: 'Capture failed: nothing was attached', detail: error, reason: error, at: Date.now() });
+        },
+      });
+    } catch (err) {
+      console.error('Error triggering active window screenshot:', err);
+    }
+  };
+
   const generalHandlersRef = useRef({
     toggleVisibility: () => window.electronAPI.toggleWindow(),
     processScreenshots: handleWhatToSay,
@@ -11648,6 +11884,7 @@ Provide only the answer, nothing else.`;
         console.error('Error triggering selective screenshot:', err);
       }
     },
+    activeWindowScreenshot,
   });
 
   // Update ref
@@ -11688,6 +11925,7 @@ Provide only the answer, nothing else.`;
         console.error('Error triggering selective screenshot:', err);
       }
     },
+    activeWindowScreenshot,
   };
 
   useEffect(() => {
@@ -11721,6 +11959,9 @@ Provide only the answer, nothing else.`;
       } else if (isShortcutPressed(e, 'selectiveScreenshot')) {
         e.preventDefault();
         handlers.selectiveScreenshot();
+      } else if (isShortcutPressed(e, 'activeWindowScreenshot')) {
+        e.preventDefault();
+        handlers.activeWindowScreenshot();
       } else if (isShortcutPressed(e, 'toggleMousePassthrough')) {
         e.preventDefault();
         handlers.toggleMousePassthrough();
@@ -11932,6 +12173,7 @@ Provide only the answer, nothing else.`;
       else if (action === 'resetCancel') generalHandlers.resetCancel();
       else if (action === 'takeScreenshot') generalHandlers.takeScreenshot();
       else if (action === 'selectiveScreenshot') generalHandlers.selectiveScreenshot();
+      else if (action === 'activeWindowScreenshot') generalHandlers.activeWindowScreenshot();
 
       // Safety reset if it didn't trigger an expansion
       setTimeout(() => {
@@ -12600,6 +12842,9 @@ Provide only the answer, nothing else.`;
     <div
       ref={contentRef}
       data-interface-theme={interfaceTheme}
+      // Settings › Overlay › Text size: every text-ov-* size below reads it.
+      data-overlay-text-size={overlayTextSize}
+      style={overlayTextSizeStyle(overlayTextSize)}
       // CENTERED (mx-auto) in the fixed-width window: the window never
       // width-resizes, so centering is stable — the panel's center (and the
       // pill window centered over this window) never moves as the panel
@@ -13514,7 +13759,7 @@ Provide only the answer, nothing else.`;
                       {/* Live transcription preview */}
                       {(manualTranscript || voiceInput) && (
                         <div className={`max-w-[85%] px-3.5 py-2.5 bg-emerald-500/10 border rounded-[18px] rounded-tr-[4px] ${isLightSurface ? 'border-emerald-600/30' : 'border-emerald-500/20'}`}>
-                          <span className={`text-[13px] ${isLightSurface ? 'text-emerald-900' : 'text-emerald-300'}`}>
+                          <span className={`text-ov-13 ${isLightSurface ? 'text-emerald-900' : 'text-emerald-300'}`}>
                             {voiceInput}
                             {voiceInput && manualTranscript ? ' ' : ''}
                             {manualTranscript}
@@ -13553,7 +13798,7 @@ Provide only the answer, nothing else.`;
                       (m) => m.role === 'system' && m.isStreaming,
                     ) && (
                     <div className="flex justify-start my-2.5 min-h-[24px] items-center">
-                      <span className="natively-thinking-label text-[13px]">{t('Thinking')}</span>
+                      <span className="natively-thinking-label text-ov-13">{t('Thinking')}</span>
                     </div>
                   )}
                   <div ref={messagesEndRef} />
@@ -14085,7 +14330,7 @@ Provide only the answer, nothing else.`;
                     // since every click there engages the stealth hook. Drive
                     // the same aurora glow with a class instead, and drop the
                     // green, so both platforms look identical on click.
-                    className={`w-full border rounded-xl pl-3 pr-10 py-2.5 text-[13px] leading-relaxed ${inputClass} ${stealthTapActive && isWindows ? 'aurora-focus-active' : ''} ${stealthTapActive && !isWindows ? 'ring-2 ring-emerald-400/30 border-emerald-400/40 shadow-[0_0_12px_rgba(52,211,153,0.15)]' : ''}`}
+                    className={`w-full border rounded-xl pl-3 pr-10 py-2.5 text-ov-13 leading-relaxed ${inputClass} ${stealthTapActive && isWindows ? 'aurora-focus-active' : ''} ${stealthTapActive && !isWindows ? 'ring-2 ring-emerald-400/30 border-emerald-400/40 shadow-[0_0_12px_rgba(52,211,153,0.15)]' : ''}`}
                     style={appearance.inputStyle}
                   />
 
@@ -14105,7 +14350,7 @@ Provide only the answer, nothing else.`;
                     <div
                       ref={caretMirrorRef}
                       aria-hidden="true"
-                      className="nat-caret-mirror pl-3 pr-10 py-2.5 text-[13px] leading-relaxed"
+                      className="nat-caret-mirror pl-3 pr-10 py-2.5 text-ov-13 leading-relaxed"
                     >
                       <span className={`nat-caret-text ${stealthAllSelected ? 'nat-caret-selected' : ''}`}>{inputValue}</span>
                       <span className="nat-caret" />
@@ -14127,7 +14372,7 @@ Provide only the answer, nothing else.`;
 
                   {/* Custom Rich Placeholder */}
                   {!inputValue && (
-                    <div className="absolute inset-x-3 top-1/2 -translate-y-1/2 min-w-0 overflow-hidden whitespace-nowrap pointer-events-none text-[13px] overlay-text-muted">
+                    <div className="absolute inset-x-3 top-1/2 -translate-y-1/2 min-w-0 overflow-hidden whitespace-nowrap pointer-events-none text-ov-13 overlay-text-muted">
                       <span className="overlay-input-placeholder-full inline-flex items-center gap-1.5">
                         <span>{t('Ask anything on screen or conversation, or')}</span>
                       <span className="flex items-center gap-1 opacity-80">

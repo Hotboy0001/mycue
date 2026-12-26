@@ -1,6 +1,6 @@
 {
   "name": "mycue",
-  "version": "3.3.2",
+  "version": "3.3.3",
   "main": "dist-electron/electron/main.js",
   "engines": {
     "node": ">=22.13.0"
@@ -9,12 +9,11 @@
   "scripts": {
     "clean": "rimraf dist dist-electron",
     "dev": "vite",
-    "build": "npm run clean && node node_modules/typescript7/lib/tsc.js -p tsconfig.json && vite build",
+    "build": "node node_modules/typescript7/lib/tsc.js -p tsconfig.json && vite build",
     "build:electron": "node scripts/build-electron.js",
     "build:electron:all": "cross-env MYCUE_BUILD_ALL_ENTRIES=1 node scripts/build-electron.js",
-    "build:electron:core-smoke": "cross-env NATIVELY_CORE_SMOKE=1 node scripts/build-electron.js",
+    "build:electron:core-smoke": "node scripts/build-electron.js",
     "typecheck:electron": "node node_modules/typescript7/lib/tsc.js -p electron/tsconfig.json --noEmit",
-    "typecheck:premium": "node node_modules/typescript7/lib/tsc.js -p electron/tsconfig.premium-check.json --noEmit && node node_modules/typescript7/lib/tsc.js -p electron/tsconfig.premium-autoanswer-check.json --noEmit",
     "typecheck:ts5": "tsc -p tsconfig.json --noEmit",
     "typecheck:ts5:electron": "tsc -p electron/tsconfig.json --noEmit",
     "typecheck:ts7": "node node_modules/typescript7/lib/tsc.js -p tsconfig.json --noEmit",
@@ -23,7 +22,7 @@
     "postinstall": "patch-package && cross-env SHARP_IGNORE_GLOBAL_LIBVIPS=1 npm rebuild sharp && node scripts/rebuild-native-electron.js && node scripts/download-models.js && node scripts/ensure-sqlite-vec.js && node scripts/ensure-napi-canvas-mac-deps.js && node scripts/patch-electron-plist.js && node scripts/verify-native-arch.js",
     "rebuild:native": "node scripts/rebuild-native-electron.js && node scripts/verify-native-arch.js",
     "prepare": "husky",
-    "electron:dev": "npm run build && npm run build:electron && cross-env NODE_ENV=development electron .",
+    "electron:dev": "npm run build:electron && cross-env NODE_ENV=development electron .",
     "electron:build": "npm run build:electron && cross-env NODE_ENV=production electron .",
     "app:dev": "concurrently --kill-others --kill-signal SIGKILL \"npm run dev -- --host 127.0.0.1 --port 5180 --strictPort\" \"wait-on http://127.0.0.1:5180 && npm run electron:dev\"",
     "dev:agent": "node scripts/dev-agent.mjs",
@@ -34,18 +33,16 @@
     "dist": "npm run app:build",
     "dist:signed": "npm run app:build:signed && node scripts/upload-release.mjs",
     "build:native": "node scripts/build-native.js",
-    "test": "npm run build:electron && node scripts/run-with-env.mjs --default-tmpdir NATIVELY_TEST_USERDATA=natively-test-userdata --default-tmpdir CODEX_HOME=natively-test-codex-home --set ELECTRON_RUN_AS_NODE=1 -- electron --test \"electron/services/__tests__/**/*.test.mjs\" \"electron/services/extensions/__tests__/**/*.test.mjs\" \"electron/services/meeting/__tests__/**/*.test.mjs\" \"electron/db/__tests__/**/*.test.mjs\" \"premium/electron/autoAnswer/__tests__/**/*.test.mjs\" \"premium/electron/autoAnswer/training/__tests__/**/*.test.mjs\" \"electron/lib/__tests__/**/*.test.mjs\" \"electron/llm/__tests__/**/*.test.mjs\" \"electron/llm/codeVerification/__tests__/**/*.test.mjs\" \"electron/audio/__tests__/**/*.test.mjs\" \"electron/audio/whisper/__tests__/**/*.test.mjs\" \"electron/audio/whisper/nemotron/__tests__/**/*.test.mjs\" \"electron/audio/whisper/parakeet/__tests__/**/*.test.mjs\" \"electron/audio/whisper/cohere/__tests__/**/*.test.mjs\" \"electron/rag/__tests__/**/*.test.mjs\" \"electron/utils/__tests__/**/*.test.mjs\" \"electron/update/**/*.test.mjs\"",
-    "test:auto-answer": "npm run build:electron && node scripts/run-with-env.mjs --default-tmpdir NATIVELY_TEST_USERDATA=natively-auto-answer-test-userdata --default-tmpdir CODEX_HOME=natively-auto-answer-test-codex-home --set ELECTRON_RUN_AS_NODE=1 -- electron --test \"premium/electron/autoAnswer/__tests__/**/*.test.mjs\" \"premium/electron/autoAnswer/training/__tests__/**/*.test.mjs\"",
-    "test:auto-answer:judge": "npm run build:electron && node premium/electron/autoAnswer/__tests__/judgeEval.mjs",
-    "test:auto-answer:judge-gate": "npm run build:electron && node premium/electron/autoAnswer/__tests__/judgeEvalGate.mjs",
-    "test:intelligence": "npm run build:electron && node --test \"electron/intelligence/__tests__/**/*.test.mjs\" \"electron/context-intelligence/__tests__/**/*.test.mjs\"",
+    "test": "npm run build:electron:all && npm run test:no-build",
+    "test:auto-answer": "npm run build:electron:all && node --test electron/services/__tests__/MyCueOpenFeatures.test.mjs",
+    "test:intelligence": "npm run build:electron:all && npm run test:intelligence:no-build",
     "test:core-smoke": "node --test \"electron/llm/__tests__/DirectAssistCore2026_08_29.test.mjs\" \"electron/services/__tests__/DirectAssistIpcBridge2026_08_29.test.mjs\" \"electron/services/__tests__/ScreenshotOutranksTextDecline2026_08_19.test.mjs\" \"electron/services/__tests__/SsrfProtection.test.mjs\" \"electron/context-intelligence/__tests__/AnswerTrace.test.mjs\" \"electron/context-intelligence/__tests__/LegacyTrace.test.mjs\" \"electron/context-intelligence/__tests__/ScreenCodeAskCodingTask2026_08_05.test.mjs\" \"electron/audio/__tests__/AppleSpeechSTT.test.mjs\" \"electron/services/__tests__/SttAwaitingAudioInitialState.test.mjs\" \"electron/services/__tests__/OpencodeDispatchExecutes2026_11_19.test.mjs\" \"electron/services/__tests__/OpencodeRoutingAndCredentials2026_11_19.test.mjs\"",
-    "test:lib": "node --experimental-strip-types --test \"src/lib/**/__tests__/**/*.test.mjs\"",
-    "test:components": "node --experimental-strip-types --test \"src/components/**/__tests__/**/*.test.mjs\"",
-    "test:scripts": "node --test \"scripts/__tests__/**/*.test.mjs\"",
+    "test:lib": "node --experimental-strip-types --test --test-concurrency=1 \"src/lib/**/__tests__/**/*.test.mjs\"",
+    "test:components": "node --experimental-strip-types --test --test-concurrency=1 \"src/components/**/__tests__/**/*.test.mjs\"",
+    "test:scripts": "node --test --test-concurrency=1 \"scripts/__tests__/**/*.test.mjs\"",
     "verify:transformers": "node scripts/verify-transformers-upgrade.mjs",
-    "test:company-research-spend": "npm run build:electron && node --test premium/electron/knowledge/__tests__/CompanyResearchForceRefresh2026_09_21.test.mjs src/components/__tests__/CompanyResearchCtaWiring2026_09_21.test.mjs",
-    "test:ci": "npm run typecheck:electron && npm run build && npm test && npm run test:intelligence && npm run test:lib && npm run test:components && npm run test:scripts && npm run test:company-research-spend",
+    "test:company-research-spend": "node --test src/components/__tests__/CompanyResearchCtaWiring2026_09_21.test.mjs",
+    "test:ci": "npm run typecheck:electron && npm run build && npm test && npm run test:intelligence:no-build && npm run test:lib && npm run test:components && npm run test:scripts && npm run test:company-research-spend",
     "test:modes": "npm run build:electron && node --test \"electron/services/__tests__/Mode*.test.mjs\" electron/services/__tests__/ProfileIntelligenceGate.test.mjs electron/services/__tests__/NativelyApiE2E.test.mjs",
     "test:modes:no-build": "node --test \"electron/services/__tests__/Mode*.test.mjs\" electron/services/__tests__/ProfileIntelligenceGate.test.mjs electron/services/__tests__/NativelyApiE2E.test.mjs",
     "test:modes:collect-fixtures": "cross-env RUN_INTERNET_FIXTURE_COLLECTION=1 node --test electron/services/__tests__/ModeFixtureIntegrity.test.mjs",
@@ -61,7 +58,6 @@
     "test:e2e": "npx playwright test",
     "test:e2e:headed": "npx playwright test --headed",
     "test:e2e:parity": "node scripts/run-with-env.mjs --set ELECTRON_E2E=1 --default ELECTRON_APP_PORT=5173 -- playwright test tests/e2e/parity-gaps-evidence.spec.ts",
-    "test:e2e:screen-understanding": "npm run build:electron && node natively-api/tests/screen-understanding-live.e2e.mjs",
     "bench:screen-understanding": "npm run build:electron && node scripts/bench-screen-understanding.mjs",
     "bench:cohere-sharing": "npm run build:electron && node scripts/bench-cohere-sharing.mjs",
     "benchmark:vision": "npm run build:electron && node dist-electron/electron/visionBenchmark/cli.js",
@@ -138,7 +134,11 @@
     "test:diagram:render": "electron tests/diagram/mermaid-render.check.mjs",
     "test:diagram:card": "electron tests/diagram/diagram-card.check.mjs",
     "test:diagram:overlay": "node tests/diagram/overlay-stream.check.mjs",
-    "test:diagram:live": "npm run build:electron && cross-env RUN_DIAGRAM_LIVE=1 ELECTRON_RUN_AS_NODE=1 electron tests/diagram/live-deepseek.cjs && node tests/diagram/live-replay.check.mjs"
+    "test:diagram:live": "npm run build:electron && cross-env RUN_DIAGRAM_LIVE=1 ELECTRON_RUN_AS_NODE=1 electron tests/diagram/live-deepseek.cjs && node tests/diagram/live-replay.check.mjs",
+    "test:overlay:text-size": "electron tests/overlay/text-size-resize.check.mjs",
+    "test:overlay:text-size-pick": "electron tests/overlay/text-size-pick.check.mjs",
+    "test:no-build": "node scripts/run-with-env.mjs --default-tmpdir NATIVELY_TEST_USERDATA=natively-test-userdata --default-tmpdir CODEX_HOME=natively-test-codex-home --set ELECTRON_RUN_AS_NODE=1 -- electron --test --test-concurrency=1 \"electron/services/__tests__/**/*.test.mjs\" \"electron/services/extensions/__tests__/**/*.test.mjs\" \"electron/services/meeting/__tests__/**/*.test.mjs\" \"electron/db/__tests__/**/*.test.mjs\" \"electron/lib/__tests__/**/*.test.mjs\" \"electron/llm/__tests__/**/*.test.mjs\" \"electron/llm/codeVerification/__tests__/**/*.test.mjs\" \"electron/audio/__tests__/**/*.test.mjs\" \"electron/audio/whisper/__tests__/**/*.test.mjs\" \"electron/audio/whisper/nemotron/__tests__/**/*.test.mjs\" \"electron/audio/whisper/parakeet/__tests__/**/*.test.mjs\" \"electron/audio/whisper/cohere/__tests__/**/*.test.mjs\" \"electron/rag/__tests__/**/*.test.mjs\" \"electron/utils/__tests__/**/*.test.mjs\" \"electron/update/**/*.test.mjs\"",
+    "test:intelligence:no-build": "node --test --test-concurrency=1 \"electron/intelligence/__tests__/**/*.test.mjs\" \"electron/context-intelligence/__tests__/**/*.test.mjs\""
   },
   "build": {
     "generateUpdatesFilesForAllChannels": true,
@@ -164,8 +164,7 @@
       "!**/.git",
       "!**/node_modules/@typescript/**",
       "!**/*.map",
-      "!ml/**",
-      "!premium/ml/**"
+      "!ml/**"
     ],
     "asarUnpack": [
       "**/*.node",
@@ -295,10 +294,6 @@
         "to": "assets/"
       },
       {
-        "from": "assets/natively.icns",
-        "to": "natively.icns"
-      },
-      {
         "from": "resources/models/",
         "to": "models/",
         "filter": [
@@ -328,18 +323,18 @@
           ]
         }
       ],
-      "icon": "assets/Natively.icon",
+      "icon": "assets/icon.icns",
       "identity": null,
       "hardenedRuntime": false,
-      "artifactName": "Natively-${version}-${arch}.${ext}",
+      "artifactName": "MyCue-${version}-${arch}.${ext}",
       "extendInfo": {
-        "CFBundleDisplayName": "Natively",
-        "NSScreenCaptureUsageDescription": "Natively needs Screen Recording permission to capture system audio for meeting transcription.",
-        "NSMicrophoneUsageDescription": "Natively needs microphone access to transcribe your voice during meetings.",
-        "NSAudioCaptureUsageDescription": "Natively needs system audio access to transcribe meeting audio.",
-        "NSSpeechRecognitionUsageDescription": "Natively uses Apple Speech to transcribe meeting audio on your device.",
-        "NSCalendarsFullAccessUsageDescription": "Natively uses your calendar to name your meetings and show who is in them. It never changes your events.",
-        "NSCalendarsUsageDescription": "Natively uses your calendar to name your meetings and show who is in them. It never changes your events."
+        "CFBundleDisplayName": "MyCue",
+        "NSScreenCaptureUsageDescription": "MyCue needs Screen Recording permission to capture system audio for meeting transcription.",
+        "NSMicrophoneUsageDescription": "MyCue needs microphone access to transcribe your voice during meetings.",
+        "NSAudioCaptureUsageDescription": "MyCue needs system audio access to transcribe meeting audio.",
+        "NSSpeechRecognitionUsageDescription": "MyCue uses Apple Speech to transcribe meeting audio on your device.",
+        "NSCalendarsFullAccessUsageDescription": "MyCue uses your calendar to name your meetings and show who is in them. It never changes your events.",
+        "NSCalendarsUsageDescription": "MyCue uses your calendar to name your meetings and show who is in them. It never changes your events."
       }
     },
     "dmg": {
@@ -363,7 +358,7 @@
       ],
       "icon": "assets/icons/win/icon.ico",
       "requestedExecutionLevel": "asInvoker",
-      "executableName": "Natively"
+      "executableName": "MyCue"
     },
     "linux": {
       "target": [
@@ -393,8 +388,8 @@
     "publish": [
       {
         "provider": "github",
-        "owner": "Natively-AI-assistant",
-        "repo": "natively-cluely-ai-assistant",
+        "owner": "agmmnn",
+        "repo": "mycue",
         "releaseType": "release"
       }
     ],
@@ -511,5 +506,5 @@
       "react": "$react"
     }
   },
-  "nativelySigned": true
+  "nativelySigned": false
 }

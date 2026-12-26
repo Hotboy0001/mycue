@@ -4,7 +4,7 @@
 extern crate napi_derive;
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use capture_thread::{CaptureThread, SlotState};
+use capture_thread::{CaptureThread, JoinOutcome, SlotState};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -27,6 +27,11 @@ pub mod speaker;
 #[cfg(target_os = "macos")]
 pub mod stealth_window;
 
+// CFString → String that never panics (core-foundation's to_string() asserts on
+// a lone UTF-16 surrogate, and a panic in a napi call aborts the app).
+#[cfg(target_os = "macos")]
+mod cf_text;
+
 // Undetectable mode: keeps file pickers, message boxes, tooltips and popups
 // (every non-BrowserWindow window of the process) out of screen capture.
 // macOS and Windows implementations live side by side in the module.
@@ -40,6 +45,13 @@ pub mod display_mirror;
 // Meeting detection: which processes hold a microphone, and the visible windows
 // (owner + title). macOS and Windows implementations side by side.
 pub mod meeting_signals;
+
+// The active-window screenshot: the on-screen app windows, front to back, with
+// their bounds. macOS and Windows implementations side by side; the Windows
+// window rules are pure (front_window_rules) so they are tested on any OS.
+pub mod front_windows;
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub mod front_window_rules;
 
 // Who speaks in a desktop call: the meeting app's (Zoom, Teams) accessibility
 // tree, flattened for the JS solvers. macOS AX and Windows UI Automation side
@@ -218,9 +230,24 @@ fn report_speech_edge(
     }
 }
 
+/// A system-audio device id whose init failure must not be retried on the default
+/// device (see lib.rs start). Only macOS issues one ("sck-strict"); Windows never does.
+fn is_strict_device(device_id: Option<&str>) -> bool {
+    device_id == Some("sck-strict")
+}
+
+/// How long stop() waits for a run that is already capturing to drop its
+/// stream (SpeakerStream's own stop wait is 2 s). A run still setting up is
+/// not waited for at all: it reads its stop flag when set-up ends and goes.
+const STOP_JOIN_LIMIT: Duration = Duration::from_millis(3000);
+
 #[napi]
 pub struct SystemAudioCapture {
+    /// The current run's stop flag. Each start() makes a new one, so a run
+    /// stop() let go during set-up cannot be revived by the next start().
     stop_signal: Arc<AtomicBool>,
+    /// Raised by the current run once set-up is done and it is capturing.
+    capturing: Arc<AtomicBool>,
     capture_thread: CaptureThread,
     /// Shared atomic EMITTED sample rate — the rate of the PCM actually handed to
     /// JS/STT. Equals CANONICAL_STT_RATE (16000) when the resampler is active,
@@ -235,6 +262,9 @@ pub struct SystemAudioCapture {
     /// "coreaudio", "wasapi"); empty until init completes. main.ts compares
     /// it with the requested backend to notice a silent fallback.
     active_backend: Arc<Mutex<String>>,
+    /// macOS: the one output device the running tap hears; empty when it hears
+    /// every device, before init completes, and on other platforms.
+    bound_output: Arc<Mutex<String>>,
     /// "sys#<n>" — tells instances apart in the capture log (the app builds a
     /// fresh one per meeting and per recovery).
     log_id: String,
@@ -256,6 +286,7 @@ impl SystemAudioCapture {
 
         Ok(SystemAudioCapture {
             stop_signal: Arc::new(AtomicBool::new(false)),
+            capturing: Arc::new(AtomicBool::new(false)),
             capture_thread: CaptureThread::new(),
             // Emitted rate is the canonical STT rate by default (resampler active).
             sample_rate: Arc::new(AtomicU32::new(CANONICAL_STT_RATE)),
@@ -264,6 +295,7 @@ impl SystemAudioCapture {
             native_sample_rate: Arc::new(AtomicU32::new(48000)),
             device_id,
             active_backend: Arc::new(Mutex::new(String::new())),
+            bound_output: Arc::new(Mutex::new(String::new())),
             log_id,
             runs: 0,
         })
@@ -273,6 +305,17 @@ impl SystemAudioCapture {
     #[napi]
     pub fn get_active_backend(&self) -> String {
         match self.active_backend.lock() {
+            Ok(s) => s.clone(),
+            Err(poisoned) => poisoned.into_inner().clone(),
+        }
+    }
+
+    /// macOS: the UID of the one output device this capture hears. Empty when it
+    /// hears every device (ScreenCaptureKit, the global tap, a Multi-Output
+    /// Device), until the background init finished, and on Windows.
+    #[napi]
+    pub fn get_bound_output_id(&self) -> String {
+        match self.bound_output.lock() {
             Ok(s) => s.clone(),
             Err(poisoned) => poisoned.into_inner().clone(),
         }
@@ -331,11 +374,23 @@ impl SystemAudioCapture {
         // A (re)start means this channel is silent until proven otherwise.
         report_speech_edge(channel_state::Channel::Interviewer, false, &speech_edge_tsfn);
 
-        self.stop_signal.store(false, Ordering::SeqCst);
+        // Everything this run writes is its own (2026-12-22): a run that stop()
+        // let go during set-up may still be finishing it when this one starts,
+        // and must neither be revived by a reset flag nor publish its rate or
+        // backend over this run's.
+        self.stop_signal = Arc::new(AtomicBool::new(false));
+        self.capturing = Arc::new(AtomicBool::new(false));
+        self.sample_rate = Arc::new(AtomicU32::new(CANONICAL_STT_RATE));
+        self.native_sample_rate = Arc::new(AtomicU32::new(48000));
+        self.active_backend = Arc::new(Mutex::new(String::new()));
+        self.bound_output = Arc::new(Mutex::new(String::new()));
         let stop_signal = self.stop_signal.clone();
+        let capturing = self.capturing.clone();
         let sample_rate_shared = self.sample_rate.clone();
         let native_rate_shared = self.native_sample_rate.clone();
         let active_backend_shared = self.active_backend.clone();
+        #[cfg(target_os = "macos")]
+        let bound_output_shared = self.bound_output.clone();
         let device_id = self.device_id.clone();
 
         // ALL init + DSP runs in background thread — start() returns INSTANTLY
@@ -355,19 +410,29 @@ impl SystemAudioCapture {
                 speaker::SpeakerInput::new(id)
             };
             // 1. SpeakerInput Init (takes 5-7 seconds — runs OFF main thread)
-            println!("[SystemAudioCapture] Background init starting...");
+            capture_log::record(format!("[SystemAudioCapture] {}: background init starting", tag));
             let input = match open(device_id.clone()) {
                 Ok(i) => i,
                 Err(e) => {
+                    // "sck-strict" (macOS) is the app's fallback after a crash in a
+                    // Core Audio tap start; the default device is that tap, so a
+                    // retry there could crash again. Its failure is final.
+                    let retry_default = !is_strict_device(device_id.as_deref());
                     capture_log::record(format!(
-                        "[SystemAudioCapture] {}: init on requested device failed after {} ms: {}. Trying default...",
+                        "[SystemAudioCapture] {}: init on requested device failed after {} ms: {}. {}",
                         tag,
                         run_started.elapsed().as_millis(),
-                        e
+                        e,
+                        if retry_default { "Trying default..." } else { "Strict device: no retry on the default." }
                     ));
-                    match open(None) {
+                    // No retry for a run that was stopped meanwhile.
+                    let retried = if retry_default && !stop_signal.load(Ordering::SeqCst) { open(None) } else { Err(e) };
+                    match retried {
                         Ok(i) => i,
                         Err(e2) => {
+                            if stopped_during_setup(&stop_signal, &tag, "a failed set-up") {
+                                return;
+                            }
                             let msg = format!(
                                 "[SystemAudioCapture] FATAL: All init attempts failed: {}",
                                 e2
@@ -390,9 +455,15 @@ impl SystemAudioCapture {
                 }
             };
 
+            if stopped_during_setup(&stop_signal, &tag, "opening the stream") {
+                return;
+            }
             let mut stream = match input.stream() {
                 Ok(s) => s,
                 Err(e) => {
+                    if stopped_during_setup(&stop_signal, &tag, "a failed stream()") {
+                        return;
+                    }
                     let msg = format!(
                         "[SystemAudioCapture] FATAL: stream() failed: {}",
                         e
@@ -407,8 +478,15 @@ impl SystemAudioCapture {
                     return;
                 }
             };
+            if stopped_during_setup(&stop_signal, &tag, "publishing the stream") {
+                return; // the stream is dropped here, which stops it
+            }
             if let Ok(mut b) = active_backend_shared.lock() {
                 *b = stream.backend_name().to_string();
+            }
+            #[cfg(target_os = "macos")]
+            if let Ok(mut b) = bound_output_shared.lock() {
+                *b = stream.bound_output().unwrap_or_default().to_string();
             }
             println!("[SystemAudioCapture] Active backend: {}", stream.backend_name());
 
@@ -427,7 +505,7 @@ impl SystemAudioCapture {
                 }
             };
 
-            let native_rate = stream.sample_rate();
+            let mut native_rate = stream.sample_rate();
             // Publish the real native hardware rate for diagnostics / HFP detection.
             native_rate_shared.store(native_rate, Ordering::Release);
 
@@ -435,17 +513,10 @@ impl SystemAudioCapture {
             // If native is already 16kHz, or construction fails, fall back to
             // passthrough at the native rate so the DECLARED rate always matches
             // the bytes (a mismatch is what produced garbled "chipmunk" STT).
-            let mut resampler: Option<Resampler> = if native_rate == CANONICAL_STT_RATE {
+            let mut resampler: Option<Resampler> = resampler_for(native_rate).unwrap_or_else(|e| {
+                eprintln!("[SystemAudioCapture] Resampler init failed ({}); passthrough at {}Hz", e, native_rate);
                 None
-            } else {
-                match Resampler::new(native_rate as f64) {
-                    Ok(r) => Some(r),
-                    Err(e) => {
-                        eprintln!("[SystemAudioCapture] Resampler init failed ({}); passthrough at {}Hz", e, native_rate);
-                        None
-                    }
-                }
-            };
+            });
             // The emitted rate is 16kHz when resampling, else the native rate.
             let emitted_rate = if resampler.is_some() { CANONICAL_STT_RATE } else { native_rate };
             sample_rate_shared.store(emitted_rate, Ordering::Release);
@@ -484,6 +555,10 @@ impl SystemAudioCapture {
             // PERF: coalesce up to CHUNK_BATCH_COUNT frames into one tsfn call.
             // Cuts V8 boundary crossings 3× with no perceptible STT-side latency.
             let mut emitter = BatchEmitter::new(chunk_size * 2);
+            let mut rate_checked = Instant::now();
+            let mut opened = Instant::now();
+            let mut reopen_at: Option<Instant> = None;
+            capturing.store(true, Ordering::SeqCst);
 
             loop {
                 if stop_signal.load(Ordering::Relaxed) {
@@ -549,6 +624,64 @@ impl SystemAudioCapture {
                         }
                     }
                     raw_batch.clear();
+                }
+
+                // macOS: the output can change its rate mid-call (AirPods into call
+                // mode, 48 -> 24 kHz). Resampled as before, speech came out at
+                // double speed. The emitted rate never changes.
+                if emitted_rate == CANONICAL_STT_RATE && rate_checked.elapsed() >= RATE_CHECK_EVERY {
+                    rate_checked = Instant::now();
+                    let rate = stream.sample_rate();
+                    if rate != native_rate {
+                        match resampler_for(rate) {
+                            Ok(r) => {
+                                capture_log::record(format!("[SystemAudioCapture] {}: input rate changed, {} -> {} Hz", tag, native_rate, rate));
+                                resampler = r;
+                                native_rate = rate;
+                                native_rate_shared.store(rate, Ordering::Release);
+                                reopen_at = Some(reopen_time(Instant::now(), opened));
+                            }
+                            Err(e) => eprintln!("[SystemAudioCapture] No resampler for {} Hz ({}); still at {} Hz", rate, e, native_rate),
+                        }
+                    }
+                }
+
+                // A tap that lived through the change has a 43 ms hole every 0.7 s
+                // (AirPods, macOS 27, 2026-12-24); a new one has none. The old one
+                // records until the new one runs.
+                if reopen_at.is_some_and(|at| Instant::now() >= at) {
+                    reopen_at = None;
+                    let reopened = open(device_id.clone()).and_then(|input| input.stream()).and_then(|mut fresh| {
+                        let same = fresh.backend_name() == stream.backend_name();
+                        let rate = fresh.sample_rate();
+                        match (fresh.take_consumer(), resampler_for(rate)) {
+                            (Some(c), Ok(r)) if same => Ok((fresh, c, r, rate)),
+                            _ => Err(anyhow::anyhow!("not the same kind of capture")),
+                        }
+                    });
+                    match reopened {
+                        Ok((fresh, mut fresh_consumer, fresh_resampler, rate)) => {
+                            // What the old tap still holds; the new one recorded that too.
+                            let rest: Vec<f32> = std::iter::from_fn(|| consumer.try_pop()).collect();
+                            while fresh_consumer.try_pop().is_some() {}
+                            match resampler.as_mut() {
+                                Some(r) => frame_buffer.extend(r.resample_to_i16(&rest).unwrap_or_default()),
+                                None => frame_buffer.extend(rest.iter().map(|f| (f * 32767.0).clamp(-32768.0, 32767.0) as i16)),
+                            }
+                            consumer = fresh_consumer;
+                            resampler = fresh_resampler;
+                            native_rate = rate;
+                            native_rate_shared.store(rate, Ordering::Release);
+                            stream = fresh; // closes the old one
+                            opened = Instant::now();
+                            #[cfg(target_os = "macos")]
+                            if let Ok(mut b) = bound_output_shared.lock() {
+                                *b = stream.bound_output().unwrap_or_default().to_string();
+                            }
+                            capture_log::record(format!("[SystemAudioCapture] {}: reopened at {} Hz", tag, rate));
+                        }
+                        Err(e) => capture_log::record(format!("[SystemAudioCapture] {}: kept the old stream after the rate change: {}", tag, e)),
+                    }
                 }
 
                 // Process in 20ms chunks through the two-stage gate
@@ -617,19 +750,63 @@ impl SystemAudioCapture {
         Ok(())
     }
 
+    /// Stops the current run without holding the JS thread for long: a run
+    /// still setting up is let go at once (it reads its own stop flag when
+    /// set-up ends, drops what it opened and returns, reporting nothing); a
+    /// run that is capturing gets STOP_JOIN_LIMIT to drop its stream.
     #[napi]
     pub fn stop(&mut self) {
         self.stop_signal.store(true, Ordering::SeqCst);
+        let capturing = self.capturing.load(Ordering::SeqCst);
+        let limit = if capturing { STOP_JOIN_LIMIT } else { Duration::ZERO };
         let started = Instant::now();
-        if self.capture_thread.join() {
-            capture_log::record(format!(
+        match self.capture_thread.join_within(limit) {
+            JoinOutcome::Idle => {}
+            JoinOutcome::Joined => capture_log::record(format!(
                 "[SystemAudioCapture] {} stop: run {} joined in {} ms",
                 self.log_id,
                 self.runs,
                 started.elapsed().as_millis()
-            ));
+            )),
+            JoinOutcome::Detached => capture_log::record(format!(
+                "[SystemAudioCapture] {} stop: run {} was still {} after {} ms; it finishes on its own",
+                self.log_id,
+                self.runs,
+                if capturing { "stopping its stream" } else { "setting up" },
+                started.elapsed().as_millis()
+            )),
         }
     }
+}
+
+/// How often the capture thread looks at the input's rate.
+const RATE_CHECK_EVERY: Duration = Duration::from_millis(100);
+
+/// When to reopen a stream whose input rate changed: once the rate has settled,
+/// and never closing a tap younger than 3 s, which on a Bluetooth output can
+/// freeze the machine (process_output.rs, MIN_OPEN).
+fn reopen_time(changed: Instant, opened: Instant) -> Instant {
+    (changed + Duration::from_secs(1)).max(opened + Duration::from_secs(3))
+}
+
+/// The resampler from this input rate to the canonical one; None when it needs none.
+fn resampler_for(native_rate: u32) -> anyhow::Result<Option<Resampler>> {
+    if native_rate == CANONICAL_STT_RATE {
+        return Ok(None);
+    }
+    Resampler::new(native_rate as f64).map(Some)
+}
+
+/// For the capture thread: true (and logged) when stop() came while this run
+/// was still setting up, so it should drop what it opened and return quietly.
+/// A stopped run reports no error: the wrapper would read one as a failed
+/// capture and rebuild it.
+fn stopped_during_setup(stop_signal: &AtomicBool, tag: &str, at: &str) -> bool {
+    if !stop_signal.load(Ordering::SeqCst) {
+        return false;
+    }
+    capture_log::record(format!("[SystemAudioCapture] {}: stopped during set-up, before {}; ends quietly", tag, at));
+    true
 }
 
 impl Drop for SystemAudioCapture {
@@ -1080,9 +1257,155 @@ impl napi::Task for OutputRouteProbeTask {
 
 /// Windows: where audio is actually playing right now (see
 /// speaker::windows::output_device_peaks) plus both role defaults. Empty
-/// elsewhere — macOS has no per-device output meter, and JS treats an empty
-/// probe as "no evidence".
+/// elsewhere: macOS has no per-device output meter, so it is asked per app
+/// instead (get_playing_apps, AppOutputMeter). JS treats an empty probe as
+/// "no evidence".
 #[napi]
 pub fn probe_output_routes() -> napi::bindgen_prelude::AsyncTask<OutputRouteProbeTask> {
     napi::bindgen_prelude::AsyncTask::new(OutputRouteProbeTask)
+}
+
+#[napi(object)]
+pub struct PlayingApp {
+    pub pid: i32,
+    pub bundle_id: Option<String>,
+    /// The executable (proc_pidpath).
+    pub path: Option<String>,
+    /// It is recording from a microphone right now.
+    pub uses_mic: bool,
+    /// Devices it may be playing to. A device it only records from can be listed
+    /// too, so an AppOutputMeter has to confirm.
+    pub device_ids: Vec<String>,
+}
+
+pub struct PlayingAppsTask;
+
+impl napi::Task for PlayingAppsTask {
+    type Output = Vec<PlayingApp>;
+    type JsValue = Vec<PlayingApp>;
+
+    fn compute(&mut self) -> napi::Result<Self::Output> {
+        #[cfg(target_os = "macos")]
+        {
+            Ok(speaker::process_output::playing_processes()
+                .into_iter()
+                .map(|p| PlayingApp {
+                    path: meeting_signals::path_of(p.pid),
+                    pid: p.pid,
+                    bundle_id: p.bundle_id,
+                    uses_mic: p.uses_mic,
+                    device_ids: p.device_ids,
+                })
+                .collect())
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            Ok(Vec::new())
+        }
+    }
+
+    fn resolve(&mut self, _env: napi::Env, output: Self::Output) -> napi::Result<Self::JsValue> {
+        Ok(output)
+    }
+}
+
+/// macOS 14+: the processes that may be playing sound, with their output
+/// devices. Read-only, on a worker thread. Empty on Windows, which has
+/// probe_output_routes.
+#[napi]
+pub fn get_playing_apps() -> napi::bindgen_prelude::AsyncTask<PlayingAppsTask> {
+    napi::bindgen_prelude::AsyncTask::new(PlayingAppsTask)
+}
+
+/// macOS 14.4+: how loud these processes play to this one output device, held
+/// open between readings (speaker/process_output.rs says why). Uses the System
+/// Audio Recording grant the capture already has. Always 0 on Windows.
+#[napi]
+pub struct AppOutputMeter {
+    #[cfg(target_os = "macos")]
+    meter: Option<speaker::process_output::OutputMeter>,
+}
+
+#[napi]
+impl AppOutputMeter {
+    #[napi(constructor)]
+    #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
+    pub fn new(pids: Vec<i32>, device_id: String) -> Self {
+        AppOutputMeter {
+            #[cfg(target_os = "macos")]
+            meter: Some(speaker::process_output::OutputMeter::open(pids, device_id)),
+        }
+    }
+
+    /// The loudest sample (0.0-1.0) since the last call.
+    #[napi]
+    pub fn take_peak(&self) -> f64 {
+        #[cfg(target_os = "macos")]
+        {
+            self.meter.as_ref().map_or(0.0, |m| m.take_peak() as f64)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            0.0
+        }
+    }
+
+    /// Why it cannot measure; null while it works.
+    #[napi]
+    pub fn get_error(&self) -> Option<String> {
+        #[cfg(target_os = "macos")]
+        {
+            self.meter.as_ref().and_then(|m| m.error())
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            None
+        }
+    }
+
+    /// Closes the tap, on its own thread.
+    #[napi]
+    pub fn stop(&mut self) {
+        #[cfg(target_os = "macos")]
+        {
+            self.meter = None;
+        }
+    }
+}
+
+#[cfg(test)]
+mod input_rate_tests {
+    use super::{reopen_time, resampler_for, CANONICAL_STT_RATE};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_stream_is_reopened_after_the_rate_settles_and_never_before_it_is_3_s_old() {
+        let opened = Instant::now();
+        let at = |secs| opened + Duration::from_secs(secs);
+        assert_eq!(reopen_time(at(60), opened), at(61));
+        assert_eq!(reopen_time(at(1), opened), at(3), "Zoom taking the AirPods microphone right after the start");
+    }
+
+    #[test]
+    fn one_second_of_input_is_one_second_of_output_at_every_rate() {
+        for rate in [24_000u32, 44_100, 48_000, 96_000] {
+            let mut r = resampler_for(rate).unwrap().expect("a resampler");
+            let out = r.resample_to_i16(&vec![0.1; rate as usize]).unwrap().len() as f64;
+            assert!((out / CANONICAL_STT_RATE as f64 - 1.0).abs() < 0.08, "{rate} Hz gave {out} samples");
+        }
+        assert!(resampler_for(CANONICAL_STT_RATE).unwrap().is_none());
+    }
+}
+
+#[cfg(test)]
+mod strict_device_tests {
+    use super::is_strict_device;
+
+    #[test]
+    fn only_the_strict_sck_id_skips_the_default_retry() {
+        assert!(is_strict_device(Some("sck-strict")));
+        assert!(!is_strict_device(Some("sck")));
+        assert!(!is_strict_device(Some("default")));
+        assert!(!is_strict_device(None));
+    }
 }

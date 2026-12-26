@@ -8,6 +8,7 @@
 // ============================================================================
 import './nativeArchGate';
 import { summarizeRunEnd } from '../src/lib/funnel/runEnd.mjs';
+import { applyCaptureFallback, captureFallbackPath, setCaptureStartSink, systemAudioForceSck, type AudioStartState } from './audio/captureStartGuard';
 import { speechFailureCause } from '../src/lib/funnel/speechFailure.mjs';
 import { tellLauncherCheckoutOpened } from '../src/lib/funnel/checkoutLinks.mjs';
 // Dev-only prompt recorder: must wrap fetch before any SDK client exists (inert unless NATIVELY_PROMPT_DEBUG=1, never when packaged).
@@ -29,7 +30,11 @@ import { classifySttError } from "./audio/sttErrorClassifier.mjs"
 import { SttReconnectNotice } from "./audio/sttReconnectNotice.mjs"
 import { CaptureRecoveryLatch } from "./audio/captureRecoveryLatch.mjs"
 import { OutputRouteMismatchDetector } from "./audio/outputRouteMismatch.mjs"
+import { captureQuietSinceMs, createOutputRouteProbe, type OutputRouteProbe, type RouteEvidence } from "./audio/outputRouteProbe"
 import { FatalMainProcessCoordinator } from "./utils/fatalMainProcess"
+import { childGoneProps } from './diagnostics/crashReportsCore.mjs';
+import { APPLE_SILICON_NOTICE_DELAY_MS, maybeShowAppleSiliconNotice } from "./utils/appleSiliconNotice"
+import { applyGpuFallbackAtStartup, crashLoopDialogMessage, gpuFallbackPath, GpuCrashLoopDetector, isProcessCrashReason, recordGpuFallback, type GpuFallbackReason, type GpuRecordOutcome } from "./utils/gpuFallback"
 import { installResilientDnsLookup } from "./utils/resilientDnsLookup"
 import { trustSystemCertificates } from "./utils/systemCertificates"
 import { resolveDebugLogPath } from "./utils/debugLogPath.mjs"
@@ -1198,9 +1203,9 @@ function formatPermissionMessage(reason: PermissionReason, extra?: { device?: st
     case 'system-audio-stuck':
       return 'If your meeting app outputs to a different device (headset, virtual cable, second display), switch it to your default output.';
     case 'output-route-mismatch':
-      // Windows-only emitter (per-endpoint output peaks); the wording is
-      // platform-neutral regardless.
-      return `Audio is playing on ${extra?.device ?? 'another device'}, but Natively is listening to ${extra?.captured ?? 'a different one'}. Choose ${extra?.device ?? 'that device'} as the output in Settings → Audio.`;
+      // Both systems (outputRouteProbe.ts), one wording. A meeting reads the
+      // Settings choice when it starts, so the choice alone changes nothing yet.
+      return `Audio is playing on ${extra?.device ?? 'another device'}, but Natively is listening to ${extra?.captured ?? 'a different one'}. Choose ${extra?.device ?? 'that device'} as the output in Settings → Audio, then restart the meeting.`;
   }
 }
 
@@ -1361,6 +1366,7 @@ import { MicrophoneCapture } from "./audio/MicrophoneCapture"
 import { AudioDevices } from "./audio/AudioDevices"
 import { isInternalCaptureDevice, resolveRequestedInputDevice } from "./audio/audioDeviceSelection.mjs"
 import { loadNativeModule } from "./audio/nativeModuleLoader"
+import { pickActiveWindow, activeWindowCaptureArea } from "./activeWindowCapture"
 import { GoogleSTT } from "./audio/GoogleSTT"
 import { MissingKeySTT } from "./audio/MissingKeySTT"
 import { MicEchoGuard } from "./audio/micEchoGuard"
@@ -1466,27 +1472,10 @@ interface ScreenshotCaptureSession {
   wasStealthTypingActive: boolean;
 }
 
-// Premium: Knowledge modules loaded conditionally
-let KnowledgeOrchestratorClass: any = null;
-let KnowledgeDatabaseManagerClass: any = null;
-// Phase 1: shared comp-evidence detector for transcript-aware intent routing.
-let textHasCompEvidence: ((text: string) => boolean) | null = null;
-try {
-    KnowledgeOrchestratorClass = require('../premium/electron/knowledge/KnowledgeOrchestrator').KnowledgeOrchestrator;
-    KnowledgeDatabaseManagerClass = require('../premium/electron/knowledge/KnowledgeDatabaseManager').KnowledgeDatabaseManager;
-    textHasCompEvidence = require('../premium/electron/knowledge/NegotiationConversationTracker').textHasCompEvidence;
-} catch {
-    // Private premium submodule absent: load mycue's open-source Profile Intelligence stack.
-    try {
-        KnowledgeOrchestratorClass = require('./services/knowledge/profile/KnowledgeOrchestrator').KnowledgeOrchestrator;
-        KnowledgeDatabaseManagerClass = require('./services/knowledge/profile/KnowledgeDatabaseManager').KnowledgeDatabaseManager;
-        textHasCompEvidence = require('./services/knowledge/profile/NegotiationConversationTracker').textHasCompEvidence;
-        console.log('[Main] Loaded open-source mycue Profile Intelligence engine.');
-    } catch (err) {
-        console.log('[Main] Knowledge modules not available — profile intelligence disabled.', err);
-        try { require('./premium/featureGate').markPremiumAbsent(); } catch { /* gate unavailable */ }
-    }
-}
+// MyCue's local Profile Intelligence implementation.
+import { KnowledgeOrchestrator as KnowledgeOrchestratorClass } from './services/knowledge/profile/KnowledgeOrchestrator';
+import { KnowledgeDatabaseManager as KnowledgeDatabaseManagerClass } from './services/knowledge/profile/KnowledgeDatabaseManager';
+import { textHasCompEvidence } from './services/knowledge/profile/NegotiationConversationTracker';
 
 import { CredentialsManager } from "./services/CredentialsManager"
 import { SettingsManager } from "./services/SettingsManager"
@@ -1527,6 +1516,7 @@ import { captureShareFrame, clearScreenShareFrames } from './services/meeting/sc
 import { SHORTCUT_TOUR_ACTIONS } from './services/shortcutTourActions'
 import { wireMeetingDetection, registerMeetingDetection, electronNotify, closeDetectedNotification, type MeetingStartRequest } from './services/meetingDetection/wireMeetingDetection'
 import { createMeetingAutoStop, inactivityMinutes, registerQuitFlush, type MeetingAutoStop } from './services/meeting/wireMeetingAutoStop'
+import { createStillListeningToast } from './services/meeting/stillListeningToast'
 import { liveMeetings } from './services/meetingDetection/liveMeetings'
 /** The Zoom / Teams window reader's place in liveMeetings (its meeting, once the window names it). */
 const DESKTOP_CALL_LIVE_SOURCE = Symbol('desktop-call-window')
@@ -1559,6 +1549,7 @@ import { appUserModelIdForDisguise, setOpenAtLogin } from './utils/windowsTaskba
 import { decideOpenAtLoginDefault } from './utils/openAtLoginDefault'
 import { shouldOpenExternally, isSameDocumentNavigation } from './utils/windowOpenPolicy'
 import { ensureNativeModuleAbi } from './utils/nativeModuleGuard'
+import { createSecondInstanceGate } from './utils/secondInstanceGate'
 import { getPackMeetingClock } from './services/packs/packClockWiring'
 import { applyGuideEvent, guideScreenshotTaken } from './services/firstRunGuideStore'
 
@@ -1611,6 +1602,7 @@ interface CaptureChannelStartResult {
 
 export class AppState {
   private static instance: AppState | null = null
+  private static constructing = false
 
   private windowHelper: WindowHelper
   public settingsWindowHelper: SettingsWindowHelper
@@ -1869,6 +1861,8 @@ export class AppState {
     // Before any local speech channel is built or warmed: both read it once,
     // when they are created (Settings > Audio > Local Models).
     setCohereSharedWorkerChoice(settingsManager.get('localCohereSharedWorker'));
+    // The user's name for answer code that must not load this file (services/userNameSource.ts).
+    try { (require('./services/userNameSource') as typeof import('./services/userNameSource')).setUserNameSource(() => this.currentUserName()); } catch { /* answers then compose without it */ }
     this._ambientChatEnabled = settingsManager.get('ambientChatEnabled') ?? false;
     this._autoAnswerEnabled = settingsManager.get('autoAnswerEnabled') ?? false;
     // Send any shared Auto Answer meeting left over from an earlier run (quit
@@ -2298,6 +2292,9 @@ export class AppState {
         } else if (actionId === 'general:selective-screenshot') {
           const mainWindow = this.getMainWindow();
           this.sendToWindow(mainWindow, 'global-shortcut', { action: 'selectiveScreenshot' });
+        } else if (actionId === 'general:active-window-screenshot') {
+          const mainWindow = this.getMainWindow();
+          this.sendToWindow(mainWindow, 'global-shortcut', { action: 'activeWindowScreenshot' });
         } else if (actionId === 'general:capture-and-process') {
           // Single-trigger: capture current screen then immediately request AI analysis
           await this.captureScreenAndProcess();
@@ -4165,7 +4162,7 @@ export class AppState {
         } catch { /* no credentials store */ }
         try {
           const { isLicencePremium } = require('./services/proAccess') as typeof import('./services/proAccess');
-          const { LicenseManager } = require('../premium/electron/services/LicenseManager');
+          const { LicenseManager } = require('./services/unavailableOfficialService');
           const lic = isLicencePremium() ? LicenseManager.getInstance().getProLicenceForDownload?.() : null;
           if (lic) return { kind: 'pro', key: lic.key, provider: lic.provider };
         } catch { /* open-source build: no premium module */ }
@@ -4339,8 +4336,10 @@ export class AppState {
    * End meetings automatically when the call ends (services/meeting/
    * MeetingEndDetector.ts): the call's app lets go of the microphone and the
    * calendar or a quick model check agrees, its browser tab closes, or nothing
-   * is said for 15 min (an overlay notice with Keep going comes first). It
-   * stops through endMeeting(), the user's own Stop, so the notes are written.
+   * is said for 15 min (30 with Undetectable on; an overlay notice with Keep
+   * going comes first). It stops through endMeeting(), the user's own Stop, so
+   * the notes are written; the silence stop under Undetectable without
+   * bringing up the launcher.
    */
   private readonly meetingAutoStop: MeetingAutoStop = createMeetingAutoStop({
     platform: process.platform,
@@ -4373,16 +4372,35 @@ export class AppState {
       if (!llm) return Promise.reject(new Error('no model'));
       return llm.generateJudgeVerdict(prompt, { signal });
     },
-    stopMeeting: (reason) => {
+    stopMeeting: (reason, _detail, opts) => {
       if (!this.isMeetingActive) return;
-      console.log(`[Main] Auto-stop: ending the meeting (${reason}).`);
-      this.endMeeting().catch((err) => console.error('[Main] Auto-stop endMeeting failed:', err));
+      console.log(`[Main] Auto-stop: ending the meeting (${reason}${opts?.quiet ? ', quiet' : ''}).`);
+      this.endMeeting({ quiet: opts?.quiet === true }).catch((err) => console.error('[Main] Auto-stop endMeeting failed:', err));
     },
-    notify: (stopsAt) => {
+    notify: (stopsAt, info) => {
       this.sendToWindow(this.getWindowHelper().getOverlayWindow(), 'meeting-auto-stop-notice', { stopsAt });
       // A notepad meeting has no overlay on screen: the notepad shows it too.
       if (this.notesWindowHelper?.isVisible()) this.sendToWindow(this.notesWindowHelper.getWindow(), 'meeting-auto-stop-notice', { stopsAt });
+      // And the OS notification, for a meeting running behind a hidden overlay.
+      if (stopsAt !== null && info) this.stillListeningToast.show(info.silentMinutes);
+      else this.stillListeningToast.close();
     },
+  });
+
+  /**
+   * "Still in a meeting?" (services/meeting/stillListeningToast.ts): the OS
+   * notification beside the overlay's stop notice; Keep listening is Keep
+   * going. Never while Undetectable or a disguise is on (the meeting
+   * detection offer's gate): those get the overlay notice and the quiet stop.
+   */
+  private readonly stillListeningToast = createStillListeningToast({
+    platform: process.platform,
+    create: (options) => {
+      const { Notification } = require('electron');
+      return Notification.isSupported() ? new Notification(options) : null;
+    },
+    blocked: () => nativePromptsBlocked(() => this.isUndetectable) || this.getDisguise() !== 'none',
+    onKeepListening: () => this.meetingAutoStop.keepGoing(),
   });
 
   public getMeetingAutoStop(): MeetingAutoStop {
@@ -5357,6 +5375,7 @@ export class AppState {
     if (this.systemAudioCapture === capture) {
       this._systemAudioQuietSinceMs = 0;
       this._systemAudioHeardSignal = false;
+      this._systemAudioStartedAtMs = 0;
     }
     // Watchdog: if no chunks arrive within 8s of capture start, the most likely
     // causes are (a) Screen Recording permission was revoked between the TCC
@@ -5472,6 +5491,7 @@ export class AppState {
       if (this.systemAudioCapture === capture) {
         this._systemAudioQuietSinceMs = 0;
         this._systemAudioHeardSignal = false;
+        this._systemAudioStartedAtMs = Date.now();
       }
       if (stuckTimer) clearTimeout(stuckTimer);
       stuckTimer = setTimeout(() => {
@@ -7274,6 +7294,12 @@ export class AppState {
       // Only watch when we're on the default route. If the user explicitly
       // picked an output device, respect that choice.
       if (this._lastRequestedOutputDeviceId) return;
+      // The crash fallback (captureStartGuard, macOS) opens system audio on
+      // strict ScreenCaptureKit whatever was requested: it captures every
+      // output already, so an output change needs no rebuild (each would be a
+      // full SCK teardown and restart, an audio gap of seconds). It never lands
+      // on the tap either, so the SCK re-probe watcher has nothing to undo.
+      if (systemAudioForceSck()) return;
       if (this._defaultOutputSwitchInProgress) return;
       if (!this.systemAudioCapture) return;
 
@@ -7308,33 +7334,37 @@ export class AppState {
     this.stopOutputRouteMismatchWatcher();
   }
 
-  // ── Output-route mismatch (Windows, 2026-10-21) ───────────────────────────
-  // WASAPI loopback hears one endpoint. A meeting app on a different one (the
-  // eCommunications default Teams/Zoom use, or a device picked in the app's own
-  // settings) gave a transcript with no interviewer and no banner — the case
-  // the windows.rs LIMITATION note tracks. Each endpoint's live output peak
-  // tells us where audio is actually playing; outputRouteMismatch.mjs decides
-  // when that is evidence enough to re-target the capture or warn. macOS has
-  // no per-device output meter (probeOutputRoutes is empty there), so this
-  // is Windows-only; the macOS route watcher above follows the default output.
+  // ── Output-route mismatch (Windows 2026-10-21, macOS 2026-12-24) ──────────
+  // System audio hears one output device. A meeting app on a different one (the
+  // eCommunications default Teams/Zoom use on Windows, or a device picked in the
+  // app's own settings) gave a transcript with no interviewer and no banner.
+  // outputRouteProbe.ts finds where the meeting is playing on each system;
+  // outputRouteMismatch.mjs decides when that is evidence enough to re-target
+  // the capture (Windows only) or warn. On macOS the watcher above follows the
+  // default output, so this one only warns there.
   private _outputRouteMismatchInterval: NodeJS.Timeout | null = null;
   private readonly _outputRouteMismatch = new OutputRouteMismatchDetector();
   /** When the live system capture last carried real signal (or first chunked); 0 = no chunk yet. */
   private _systemAudioQuietSinceMs = 0;
+  /** When the live system capture was started; 0 = not yet. */
+  private _systemAudioStartedAtMs = 0;
   /** The live system capture has carried real signal at least once. */
   private _systemAudioHeardSignal = false;
+  private _outputRouteProbe: OutputRouteProbe | null = null;
   private _outputRouteProbeInFlight = false;
 
   private startOutputRouteMismatchWatcher(): void {
-    if (process.platform !== 'win32' || this._outputRouteMismatchInterval) return;
+    if (this._outputRouteMismatchInterval) return;
     const NativeModule: any = loadNativeModule();
-    if (!NativeModule || typeof NativeModule.probeOutputRoutes !== 'function') {
-      console.log('[OutputRouteMismatch] Native probeOutputRoutes unavailable — skipping.');
+    const probeRoutes = createOutputRouteProbe(process.platform, NativeModule, { pid: process.pid, execPath: process.execPath });
+    if (!probeRoutes) {
+      console.log('[OutputRouteMismatch] No output-route probe on this system — skipping.');
       return;
     }
+    this._outputRouteProbe = probeRoutes;
     this._outputRouteMismatch.reset();
     this._outputRouteMismatchInterval = setInterval(() => {
-      this.checkOutputRouteMismatch(NativeModule).catch((err) => {
+      this.checkOutputRouteMismatch(NativeModule, probeRoutes).catch((err) => {
         console.warn('[OutputRouteMismatch] Probe failed:', err);
       });
     }, 1000);
@@ -7346,9 +7376,11 @@ export class AppState {
       clearInterval(this._outputRouteMismatchInterval);
       this._outputRouteMismatchInterval = null;
     }
+    this._outputRouteProbe?.release();
+    this._outputRouteProbe = null;
   }
 
-  private async checkOutputRouteMismatch(NativeModule: any): Promise<void> {
+  private async checkOutputRouteMismatch(NativeModule: any, probeRoutes: OutputRouteProbe): Promise<void> {
     if (this._isQuitting || !this.isMeetingActive) return;
     if (this._defaultOutputSwitchInProgress || this._systemAudioRecoveryInProgress) return;
     if (this._outputRouteProbeInFlight) return;
@@ -7357,12 +7389,26 @@ export class AppState {
     // Only spend the probe while the capture is quiet — a mismatch is invisible
     // while it is carrying the interviewer, and the detector needs no history
     // older than its 5s window.
-    if (this._systemAudioQuietSinceMs === 0 || Date.now() - this._systemAudioQuietSinceMs < 1000) return;
+    const quietSinceMs = () => captureQuietSinceMs(this._systemAudioQuietSinceMs, this._systemAudioStartedAtMs, capture.getBoundOutputId());
+    const nowMs = Date.now();
+    const quietSince = quietSinceMs();
+    if (quietSince === 0 || nowMs - quietSince < 1000) {
+      probeRoutes.release();
+      return;
+    }
 
-    let probe: { peaks: { id: string; peak: number }[]; defaultId: string; commsId: string };
+    let evidence: RouteEvidence | null;
     this._outputRouteProbeInFlight = true;
     try {
-      probe = await NativeModule.probeOutputRoutes();
+      evidence = await probeRoutes.read({
+        nowMs,
+        quietMs: nowMs - quietSince,
+        heardSignal: this._systemAudioHeardSignal,
+        explicit: !!this._lastRequestedOutputDeviceId,
+        requestedId: capture.getRequestedDeviceId(),
+        boundId: capture.getBoundOutputId(),
+        warned: this._outputRouteMismatch.warned,
+      });
     } finally {
       this._outputRouteProbeInFlight = false;
     }
@@ -7370,11 +7416,12 @@ export class AppState {
     if (this._isQuitting || !this.isMeetingActive || this.systemAudioCapture !== capture) return;
     if (this._defaultOutputSwitchInProgress || this._systemAudioRecoveryInProgress) return;
 
-    const { peaks, defaultId, commsId } = probe;
-    const capturedId = capture.getRequestedDeviceId() || defaultId;
+    if (!evidence) return;
+    const { capturedId, peaks, defaultId, commsId } = evidence;
     const decision = this._outputRouteMismatch.observe({
       nowMs: Date.now(),
-      quietSinceMs: this._systemAudioQuietSinceMs,
+      // Read again: the capture may have heard the call meanwhile.
+      quietSinceMs: quietSinceMs(),
       heardSignal: this._systemAudioHeardSignal,
       capturedId,
       explicit: !!this._lastRequestedOutputDeviceId,
@@ -8772,8 +8819,14 @@ export class AppState {
    * `_endMeetingInFlight` guard below is retained — it protects the
    * synchronous teardown block specifically, which the queue does not replace.
    */
-  public endMeeting(): Promise<void> {
-    return this._meetingLifecycle.stop(() => this.endMeetingTransition());
+  /**
+   * @param opts.quiet the silence auto-stop while Undetectable is on
+   *   (wireMeetingAutoStop.ts): the meeting ends as on Stop, but the launcher is
+   *   entered hidden, so nothing appears unprompted; the Show/Hide shortcut or
+   *   opening the app brings it back.
+   */
+  public endMeeting(opts?: { quiet?: boolean }): Promise<void> {
+    return this._meetingLifecycle.stop(() => this.endMeetingTransition(opts));
   }
 
   /**
@@ -8925,7 +8978,7 @@ export class AppState {
     }
   }
 
-  private async endMeetingTransition(): Promise<void> {
+  private async endMeetingTransition(opts?: { quiet?: boolean }): Promise<void> {
     cancelSessionCalendarLink();
     // No more speaking reports once Stop is pressed; the save closes what was open.
     // The mic is live again (no meeting-app mute outside a meeting).
@@ -8991,7 +9044,20 @@ export class AppState {
     //
     // The notepad open at Stop (2026-10-31): its notes are written now, so it
     // stays in front and the launcher waits until it is closed (onClosedByUser).
-    this.windowHelper.setWindowMode('launcher', this.isUndetectable ? true : undefined, { hidden: this.notesWindowHelper.isVisible() });
+    //
+    // A quiet stop (the silence auto-stop under Undetectable, 2026-12-18): the
+    // user did not press Stop, so no window comes up on its own; the launcher
+    // is owed until the Show/Hide shortcut asks for it or the app is opened
+    // again (macOS 'activate', Windows 'second-instance'). Undetectable has no
+    // tray, taskbar button or Dock tile, so without a working shortcut the
+    // launcher is shown as before (inactive) rather than leaving nothing to
+    // click (the #529 class).
+    let quietStop = opts?.quiet === true && this.isUndetectable;
+    if (quietStop && !this.windowHelper.canRestoreWithToggleShortcut()) {
+      quietStop = false;
+      console.log('[Main] Quiet stop: Show/Hide shortcut not registered, showing the launcher (inactive) instead.');
+    } else if (quietStop) console.log('[Main] Quiet stop: Undetectable is on, the launcher stays hidden.');
+    this.windowHelper.setWindowMode('launcher', this.isUndetectable ? true : undefined, { hidden: quietStop || this.notesWindowHelper.isVisible() });
 
     // ─── CLEAR THE OVERLAY TREE WHILE IT IS HIDDEN ─────────────────────────
     // The overlay BrowserWindow is PERSISTENT — created once with show:false
@@ -9703,7 +9769,19 @@ export class AppState {
 
   public static getInstance(): AppState {
     if (!AppState.instance) {
-      AppState.instance = new AppState()
+      // A call made while the constructor is still running (an event Windows
+      // delivers inside a synchronous call, see utils/secondInstanceGate.ts)
+      // would build a second AppState inside the first: every IPC handler
+      // registered twice and a failed launch. The caller fails instead.
+      if (AppState.constructing) {
+        throw new Error('AppState.getInstance() called while AppState is being constructed');
+      }
+      AppState.constructing = true
+      try {
+        AppState.instance = new AppState()
+      } finally {
+        AppState.constructing = false
+      }
     }
     return AppState.instance
   }
@@ -10301,6 +10379,38 @@ export class AppState {
     })
   }
 
+  /**
+   * Active Window Screenshot (#849): the screen cropped to the window the user
+   * is working in. The window is read BEFORE the capture session hides
+   * Natively's windows: hiding a focused launcher hands focus to another app.
+   */
+  public async takeActiveWindowScreenshot(restoreFocus: boolean = true): Promise<string> {
+    const platform = process.platform;
+    if (platform !== 'darwin' && platform !== 'win32') {
+      throw new Error(`Active window screenshot is not supported on ${platform}`);
+    }
+    const native = loadNativeModule();
+    if (typeof native?.getFrontWindows !== 'function') {
+      throw new Error('Active window screenshot needs an app update (the native module has no window list).');
+    }
+    // macOS: the frontmost app, so its window is taken and never a background
+    // app's (Windows marks the foreground window in the list itself).
+    const frontmostPid = platform === 'darwin' && typeof native.getFrontmostAppPid === 'function'
+      ? native.getFrontmostAppPid()
+      : null;
+    const target = pickActiveWindow(native.getFrontWindows(24), platform, process.pid, frontmostPid);
+    const area = target
+      ? activeWindowCaptureArea(target, platform, screen.getAllDisplays(), (r) => screen.screenToDipRect(null, r))
+      : null;
+    if (!target || !area) {
+      throw new Error('No window to capture. Click the window you want, then press the shortcut again.');
+    }
+    console.log(`[AppState] Active window screenshot: ${target.owner || 'unknown app'} at ${JSON.stringify(area)}`);
+    return this.withScreenshotCaptureSession('selective', restoreFocus, () =>
+      this.screenshotHelper.takeSelectiveScreenshot(area)
+    )
+  }
+
   public async getImagePreview(filepath: string): Promise<string> {
     return this.screenshotHelper.getImagePreview(filepath)
   }
@@ -10614,8 +10724,10 @@ export class AppState {
     this.notesWindowHelper.setContentProtection(state)
     foreignWindowCaptureGuard?.sync(state)
     presentationMirrorGuard?.sync(state)
-    // A meeting already running: its inactivity stop follows (a stop shows the launcher).
+    // A meeting already running: its silence limit and quiet stop follow.
     try { this.meetingAutoStop.setUndetectable(state) } catch { /* auto-stop never blocks stealth */ }
+    // A "Still in a meeting?" notification already up is an OS window in a screen share: gone.
+    if (state) try { this.stillListeningToast.close() } catch { /* best-effort */ }
 
     // Content-protection re-assertion loop (Final Round StealthService pattern):
     // setContentProtection is silently undoable (activation-policy flips,
@@ -11488,6 +11600,8 @@ export class AppState {
     mode = normalizeDisguiseMode(mode);
     this.disguiseMode = mode;
     SettingsManager.getInstance().set('disguiseMode', mode);
+    // A disguise blocks the "Still in a meeting?" notification; one already up goes.
+    if (mode !== 'none') try { this.stillListeningToast.close() } catch { /* best-effort */ }
 
     // NO runtime activation-policy churn here — and this is deliberate.
     //
@@ -11814,6 +11928,48 @@ if (agentUserData) {
   app.setPath('userData', agentUserData);
 }
 
+// Graphics acceleration off after a window crash loop (Windows, see
+// utils/gpuFallback.ts). Here because it reads the profile (so after the
+// override above) and can only be turned off before app ready.
+const gpuOffThisRun: boolean = (() => {
+  try {
+    return applyGpuFallbackAtStartup({
+      file: gpuFallbackPath(app.getPath('userData')),
+      platform: process.platform,
+      electronVersion: process.versions.electron,
+      disable: () => app.disableHardwareAcceleration(),
+      log: (line) => console.warn(line),
+    }).apply;
+  } catch {
+    return false;
+  }
+})();
+if (gpuOffThisRun) {
+  try {
+    const { LifecycleTracker } = require('./utils/lifecycleTracker');
+    LifecycleTracker.getInstance().noteGpuOff();
+  } catch { /* telemetry only */ }
+}
+
+/** A crash loop: hardware acceleration off from the next launch (Windows). Never throws. */
+function recordGpuFallbackSafely(reason: GpuFallbackReason): GpuRecordOutcome | null {
+  try {
+    const outcome = recordGpuFallback({
+      file: gpuFallbackPath(app.getPath('userData')),
+      platform: process.platform,
+      electronVersion: process.versions.electron,
+      appVersion: app.getVersion(),
+      reason,
+      runningWithGpuOff: gpuOffThisRun,
+    });
+    logToFile(`[GpuFallback] ${reason}: ${outcome}${outcome === 'recorded' ? ' (graphics acceleration off from the next launch)' : ''}`);
+    return outcome;
+  } catch {
+    return null;
+  }
+}
+const gpuCrashLoop = new GpuCrashLoopDetector();
+
 // Skipping the lock is what lets an agent instance run beside the developer's.
 const gotSingleInstanceLock = agentUserData ? true : app.requestSingleInstanceLock();
 _startupLogLock = gotSingleInstanceLock ? 'held' : 'lost';
@@ -11832,19 +11988,33 @@ if (!gotSingleInstanceLock) {
 
 ensureNativeModuleAbi();
 
+// The 'second-instance' handler in initializeApp. Shows the window from a
+// fresh task once start-up has created it, and never builds AppState
+// (utils/secondInstanceGate.ts: on Windows the event can fire mid-constructor).
+const secondInstanceGate = createSecondInstanceGate({
+  peek: () => AppState.peekInstance(),
+  defer: (fn) => { setImmediate(fn); },
+  onError: (err) => console.error('[Main] second-instance handler failed:', err),
+});
+
+// What the previous run left about its audio starts (captureStartGuard), read
+// with its lifecycle marker before app ready and acted on after.
+let previousRunForCaptureGuard: { crashed: boolean; audioStart: AudioStartState | undefined } = { crashed: false, audioStart: undefined };
+
 async function initializeApp() {
   logStartupPhase('initializeApp:start');
 
   // When a duplicate launch is attempted (e.g. user invokes Spotlight again
   // while Natively is running), focus and recenter the existing window so the
   // launch is visibly handled instead of silently absorbed.
+  //
+  // Never AppState.getInstance() here: on Windows this event can fire inside a
+  // synchronous call on the main thread, the AppState constructor included,
+  // and building AppState from it nested a second one and failed the launch
+  // (utils/secondInstanceGate.ts). The gate shows the window from a fresh task
+  // once start-up has created it.
   app.on('second-instance', () => {
-    try {
-      const appState = AppState.getInstance();
-      appState.centerAndShowWindow();
-    } catch (err) {
-      console.error('[Main] second-instance handler failed:', err);
-    }
+    secondInstanceGate.onSecondInstance();
   });
 
   // No renderer may open another Electron window: a target="_blank" link used
@@ -11948,6 +12118,16 @@ async function initializeApp() {
     // diagnostics UI, and free insurance for the very report that triggered
     // this work.
     const prev = LifecycleTracker.getInstance().readPreviousSessionMarker();
+    previousRunForCaptureGuard = {
+      crashed: !!prev && LifecycleTracker.getInstance().didPreviousSessionCrash(),
+      audioStart: prev?.audioStart,
+    };
+    // Audio capture start breadcrumbs go on this run's marker (captureStartGuard).
+    setCaptureStartSink({
+      starting: (channel, route) => LifecycleTracker.getInstance().noteAudioStart(channel, route),
+      stage: (channel, stage) => LifecycleTracker.getInstance().noteAudioStage(channel, stage),
+      settled: (channel) => LifecycleTracker.getInstance().clearAudioStart(channel),
+    });
     if (prev && LifecycleTracker.getInstance().didPreviousSessionCrash()) {
       console.warn(
         `[Lifecycle] previous session ended unexpectedly: ` +
@@ -11965,6 +12145,25 @@ async function initializeApp() {
   // 2. Wait for app to be ready
   logStartupPhase('before-app-whenReady');
   await app.whenReady()
+  // A run that died while system audio was starting moves macOS system audio
+  // to ScreenCaptureKit for this app version (captureStartGuard). Before any
+  // meeting can start.
+  try {
+    applyCaptureFallback({
+      file: captureFallbackPath(app.getPath('userData')),
+      platform: process.platform,
+      previousRunCrashed: previousRunForCaptureGuard.crashed,
+      previousAudioStart: previousRunForCaptureGuard.audioStart,
+      currentVersion: app.getVersion(),
+      // Read only on macOS, and only consulted when the crashed step is unknown.
+      screenRecordingGranted: process.platform === 'darwin' && (() => {
+        try { return systemPreferences.getMediaAccessStatus('screen') === 'granted'; } catch { return false; }
+      })(),
+      log: (line) => console.warn(line),
+    });
+  } catch (err) {
+    console.warn('[CaptureStartGuard] fallback decision failed (non-fatal):', err);
+  }
   nativeOomTrace.initialize()
   nativeOomTrace.record('app-ready', {
     pid: process.pid,
@@ -12444,6 +12643,8 @@ if (process.env.THINKING_MATRIX === '1') {
   logStartupPhase('create-window:complete', {
     windowCount: BrowserWindow.getAllWindows().length,
   });
+  // A second launch that came in while starting up is shown now.
+  secondInstanceGate.onStartupWindowCreated();
 
   // Apply the disguise NOW that the windows exist. This is the single disguise
   // application; the earlier (pre-createWindow) call was removed to avoid
@@ -13217,6 +13418,25 @@ if (process.env.THINKING_MATRIX === '1') {
   logStartupPhase('initializeApp:complete');
   try { require('./utils/lifecycleTracker').LifecycleTracker.getInstance().markStartedUp(); } catch { /* best-effort */ }
 
+  // An Intel build on an Apple Silicon Mac now starts (lib/nativeArch.cjs
+  // verifyAll); once per version it offers the Apple Silicon build, never
+  // while Undetectable is on or a meeting runs (utils/appleSiliconNotice.ts).
+  const appleSiliconNoticeTimer = setTimeout(() => {
+    void maybeShowAppleSiliconNotice({
+      platform: process.platform,
+      isPackaged: app.isPackaged,
+      translated: () => (app as any).runningUnderARM64Translation === true,
+      undetectableOn: () => appState.getUndetectable(),
+      meetingActive: () => appState.getIsMeetingActive(),
+      currentVersion: app.getVersion(),
+      userDataDir: app.getPath('userData'),
+      showMessageBox: (opts) => require('electron').dialog.showMessageBox(opts),
+      openExternal: (url) => shell.openExternal(url),
+      log: (line) => console.log(line),
+    });
+  }, APPLE_SILICON_NOTICE_DELAY_MS);
+  appleSiliconNoticeTimer.unref?.();
+
   // Refresh each keyed provider's model catalogue once it is older than its TTL
   // (LiveModelCatalogService.ttlFor), off the launch path, then re-check hourly:
   // an app left running for days otherwise kept its launch-time catalogue. The
@@ -13449,6 +13669,9 @@ if (process.env.THINKING_MATRIX === '1') {
         reloadsInWindow: history.length,
         windowMs: RENDERER_RELOAD_WINDOW_MS,
       });
+      // Windows: the next launch starts with graphics acceleration off
+      // (utils/gpuFallback.ts). Written before the dialog, which blocks.
+      const gpuOutcome = recordGpuFallbackSafely('renderer_crash_loop');
       // A system dialog would show in a screen share (stealthPromptGate.ts),
       // and this one can fire mid-meeting. While Undetectable is on it is
       // logged instead; the app still exits below, just without a message.
@@ -13459,11 +13682,7 @@ if (process.env.THINKING_MATRIX === '1') {
           // dialog is not imported at module top — require it lazily (matches
           // the native-arch gate handler's pattern above).
           const { dialog } = require('electron');
-          dialog.showErrorBox(
-            'Natively — display error',
-            'A window keeps crashing while rendering. Please restart Natively. ' +
-            'If this continues, update to the latest version.'
-          );
+          dialog.showErrorBox('Natively — display error', crashLoopDialogMessage(gpuOutcome));
         } catch { /* dialog best-effort */ }
       }
       // showErrorBox is modal and blocks until the user clicks OK, so the
@@ -13502,6 +13721,16 @@ if (process.env.THINKING_MATRIX === '1') {
     if (appState.isQuitting?.()) {
       stopAppManagedHindsight('child-process-gone');
       emergencyCloseDatabase('child-process-gone');
+      return;
+    }
+    // Three GPU process crashes within an hour (Chromium's own rule): Windows
+    // starts the next launch with graphics acceleration off (utils/gpuFallback.ts).
+    if (details?.type === 'GPU' && isProcessCrashReason(details?.reason) && gpuCrashLoop.note()) {
+      recordGpuFallbackSafely('gpu_crash_loop');
+    }
+    if (isProcessCrashReason(details?.reason)) {
+      const props = childGoneProps(details, { meeting: appState.getIsMeetingActive() });
+      if (props) logCrashConsole('child-gone-local', props);
     }
   });
 

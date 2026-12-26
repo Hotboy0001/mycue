@@ -29,7 +29,7 @@ let lastReason: FailureReason = 'pro_check';
 /** The premium module is absent from open-source builds; absence means "nothing to do". */
 function licenseManager(): any | null {
   try {
-    const { LicenseManager } = require('../../premium/electron/services/LicenseManager');
+    const { LicenseManager } = require('./unavailableOfficialService');
     return LicenseManager.getInstance();
   } catch {
     return null;

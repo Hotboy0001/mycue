@@ -176,19 +176,12 @@ function recoverFromKilledRun() {
   try { fs.unlinkSync(DISGUISE_MARKER); } catch { /* already cleared */ }
 }
 
-// An installer built without the calendar client secret ships a calendar that
-// can never connect (scripts/lib/calendar-client-secret.cjs). Stop before
-// electron-builder runs, so the native addons are never touched. Unpacked `dir`
-// builds are local and CI smoke builds, which cannot see the secret: warn only.
+// Calendar connection is optional; a standalone installer can use the other
+// features with its own API keys even without OAuth app credentials.
 {
-  const { calendarSecretProblem, isUnpackedDirBuild } = require('./lib/calendar-client-secret.cjs');
+  const { calendarSecretProblem } = require('./lib/calendar-client-secret.cjs');
   const problem = calendarSecretProblem(path.join(__dirname, '..'));
-  if (problem && isUnpackedDirBuild(builderArgs)) {
-    console.warn(`[package-app] WARNING: calendar sync will not work in this build. ${problem}`);
-  } else if (problem) {
-    console.error(`[package-app] Refusing to package: ${problem}`);
-    process.exit(1);
-  }
+  if (problem) console.warn(`[package-app] Calendar sync unavailable: ${problem}`);
 }
 
 // The resolve is inside the guarded region on purpose. The bash original ran

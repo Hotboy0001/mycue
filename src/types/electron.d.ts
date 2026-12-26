@@ -264,6 +264,7 @@ export interface ElectronAPI {
   onDebugError: (callback: (error: string) => void) => () => void
   takeScreenshot: () => Promise<{ path: string; preview: string }>
   takeSelectiveScreenshot: () => Promise<{ path: string; preview: string; cancelled?: boolean }>
+  takeActiveWindowScreenshot: () => Promise<{ path: string; preview: string } | { error: string }>
   /** Paste a clipboard image into the overlay tray (issue #351). */
   attachClipboardImage: () => Promise<{ empty?: true; success?: true; path?: string; error?: string }>
   /** Drag-drop a local image file into the overlay tray (issue #351). */
@@ -570,7 +571,7 @@ export interface ElectronAPI {
   /** Settings › Overlay › Your buttons: rewrite the user's description into the button's contract (a fallback when no model answers). */
   compileCustomButton?: (input: { name: string; description: string }) => Promise<{ instruction: string; source: 'model' | 'fallback' }>
   /** A press of a custom button: runs like a live helper and streams into Recap's card. */
-  generateCustomButton?: (input: { name: string; instruction: string; imagePaths?: string[]; readMinutes?: number }) => Promise<{ text: string | null; error?: string }>
+  generateCustomButton?: (input: { name: string; instruction: string; description?: string; imagePaths?: string[]; readMinutes?: number }) => Promise<{ text: string | null; error?: string }>
   submitManualQuestion: (question: string) => Promise<{ answer: string | null; question: string }>
   getIntelligenceContext: () => Promise<{ context: string; lastAssistantMessage: string | null; activeMode: string }>
   resetIntelligence: () => Promise<{ success: boolean; error?: string }>
@@ -924,6 +925,8 @@ export interface ElectronAPI {
   onGenieAnimationChanged: (callback: (enabled: boolean) => void) => () => void
   setKeepOverlaySizeEnabled: (enabled: boolean) => void
   onKeepOverlaySizeChanged: (callback: (enabled: boolean) => void) => () => void
+  setOverlayTextSize: (size: number) => void
+  onOverlayTextSizeChanged: (callback: (size: number) => void) => () => void
   setOverlayButtonOrder: (order: string[]) => void
   onOverlayButtonOrderChanged: (callback: (order: string[]) => void) => () => void
   setOverlayCustomButtons: (buttons: { id: string; name: string; prompt: string; instruction: string; screenshot: boolean }[]) => void

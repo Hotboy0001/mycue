@@ -102,6 +102,8 @@ mycue/
 
 ## License & Attribution
 
+This project is based on Natively, originally developed by Natively AI Private Limited.
+
 MyCue is a streamlined fork of Natively with upstream paywalls, commercial billing, promo overlays, and telemetry removed, and previously private features (Auto Answer, Modes Manager UI, Profile Intelligence, Role Insight, Negotiation Coaching, and Tavily Search) implemented directly in this repository.
 
 Usage is governed by the [LICENSE](LICENSE) file in this repository (personal, educational, research, and non-commercial use).

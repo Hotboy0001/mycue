@@ -75,7 +75,7 @@ export function initRepoBriefs(getProfile: () => any = () => null, allowedInAnsw
     },
     getLicence: () => {
       try {
-        const { LicenseManager } = require('../../../premium/electron/services/LicenseManager');
+        const { LicenseManager } = require('../unavailableOfficialService');
         return LicenseManager.getInstance().getProLicenceForDownload?.() ?? null;
       } catch { return null; }
     },

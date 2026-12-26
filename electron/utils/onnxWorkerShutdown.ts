@@ -70,7 +70,17 @@ export interface ObservableWorker extends RetirableWorker {
 interface WorkerRegistry {
     live: Set<ObservableWorker>;
     exited: WeakSet<object>;
+    /** 2026-12-22: what each live worker runs, for crash and freeze reports. */
+    kinds?: Map<ObservableWorker, LocalModelKind>;
+    listeners?: Set<(kinds: string[]) => void>;
 }
+
+/**
+ * What a local-model worker runs (diagnostics only: crash annotations, freeze
+ * reports and the run summary say which models were loaded). A worker
+ * registered without one counts as 'other'.
+ */
+export type LocalModelKind = 'stt_whisper' | 'stt_nemotron' | 'stt_preload' | 'model_check' | 'embed' | 'rerank' | 'router' | 'decider';
 
 function registry(): WorkerRegistry {
     const g = globalThis as unknown as { __nativelyOnnxWorkerRegistryV1__?: WorkerRegistry };
@@ -90,16 +100,59 @@ function canObserve(worker: unknown): worker is ObservableWorker {
  * the `new Worker(...)` expression. A stand-in with no exit event (unit tests)
  * is returned untouched.
  */
-export function trackOnnxWorker<T>(worker: T): T {
+export function trackOnnxWorker<T>(worker: T, kind?: LocalModelKind): T {
     if (!canObserve(worker)) return worker;
     const reg = registry();
     if (reg.live.has(worker) || reg.exited.has(worker)) return worker;
     reg.live.add(worker);
+    if (kind) (reg.kinds ||= new Map()).set(worker, kind);
+    notifyModels(reg);
+    watchExit(reg, worker);
+    return worker;
+}
+
+function watchExit(reg: WorkerRegistry, worker: ObservableWorker): void {
     worker.once('exit', () => {
         reg.live.delete(worker);
         reg.exited.add(worker);
+        reg.kinds?.delete(worker);
+        notifyModels(reg);
     });
-    return worker;
+}
+
+/**
+ * Call after removing a tracked worker's 'exit' listeners: removeAllListeners()
+ * takes the registry's own one too. Without it a worker that has since exited
+ * stays in the live set: the quit waits its whole bound (15 s) for a worker
+ * that is gone, and crash and freeze reports go on naming its model. That was
+ * every quit after a meeting that had started on a preloaded model (2026-12-22).
+ */
+export function keepExitTracked(worker: unknown): void {
+    const reg = registry();
+    if (canObserve(worker) && reg.live.has(worker)) watchExit(reg, worker);
+}
+
+/** The kinds of the live workers, sorted, each once ('other' for unlabelled ones). */
+export function liveLocalModelKinds(): string[] {
+    const reg = registry();
+    const out = new Set<string>();
+    for (const w of reg.live) out.add(reg.kinds?.get(w) ?? 'other');
+    return [...out].sort();
+}
+
+/** Hear when the set of live kinds may have changed. Returns the unsubscribe. */
+export function onLocalModelsChanged(listener: (kinds: string[]) => void): () => void {
+    const reg = registry();
+    (reg.listeners ||= new Set()).add(listener);
+    return () => { reg.listeners?.delete(listener); };
+}
+
+function notifyModels(reg: WorkerRegistry): void {
+    if (!reg.listeners?.size) return;
+    const kinds = liveLocalModelKinds();
+    for (const fn of reg.listeners) {
+        try { fn(kinds); } catch { /* diagnostics never break a worker */ }
+    }
 }
 
 /** ONNX workers that have been spawned and have not exited. */

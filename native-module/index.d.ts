@@ -62,10 +62,31 @@ export declare class StealthKeyboardTap {
   get isActive(): boolean
 }
 
+/**
+ * macOS 14.4+: how loud these processes play to this one output device, held
+ * open between readings (speaker/process_output.rs says why). Uses the System
+ * Audio Recording grant the capture already has. Always 0 on Windows.
+ */
+export declare class AppOutputMeter {
+  constructor(pids: Array<number>, deviceId: string)
+  /** The loudest sample (0.0-1.0) since the last call. */
+  takePeak(): number
+  /** Why it cannot measure; null while it works. */
+  getError(): string | null
+  /** Closes the tap, on its own thread. */
+  stop(): void
+}
+
 export declare class SystemAudioCapture {
   constructor(deviceId?: string | undefined | null)
   /** "sck" | "coreaudio" | "wasapi", or "" until the background init finished. */
   getActiveBackend(): string
+  /**
+   * macOS: the UID of the one output device this capture hears. Empty when it
+   * hears every device (ScreenCaptureKit, the global tap, a Multi-Output
+   * Device), until the background init finished, and on Windows.
+   */
+  getBoundOutputId(): string
   /**
    * EMITTED sample rate — the rate of the PCM handed to STT (16000 when the
    * resampler is active). This is what callers must declare to STT providers.
@@ -229,10 +250,32 @@ export interface OutputRouteProbe {
 /**
  * Windows: where audio is actually playing right now (see
  * speaker::windows::output_device_peaks) plus both role defaults. Empty
- * elsewhere — macOS has no per-device output meter, and JS treats an empty
- * probe as "no evidence".
+ * elsewhere: macOS has no per-device output meter, so it is asked per app
+ * instead (get_playing_apps, AppOutputMeter). JS treats an empty probe as
+ * "no evidence".
  */
 export declare function probeOutputRoutes(): Promise<OutputRouteProbe>
+
+export interface PlayingApp {
+  pid: number
+  bundleId?: string
+  /** The executable (proc_pidpath). */
+  path?: string
+  /** It is recording from a microphone right now. */
+  usesMic: boolean
+  /**
+   * Devices it may be playing to. A device it only records from can be listed
+   * too, so an AppOutputMeter has to confirm.
+   */
+  deviceIds: Array<string>
+}
+
+/**
+ * macOS 14+: the processes that may be playing sound, with their output
+ * devices. Read-only, on a worker thread. Empty on Windows, which has
+ * probe_output_routes.
+ */
+export declare function getPlayingApps(): Promise<Array<PlayingApp>>
 
 /** Returns and clears the buffered capture lifecycle lines, oldest first. */
 export declare function takeNativeCaptureLog(): Array<NativeCaptureLogLine>
@@ -333,6 +376,20 @@ export declare function getDefaultOutputDeviceId(): string
  * Returns a deterministic hardware fingerprint (SHA-256 hash of the machine UID).
  * This is used to lock license keys to a specific physical device.
  */
+/**
+ * The on-screen app windows, front to back, at most `limit` (capped at 64);
+ * null where the OS can't say.
+ */
+export declare function getFrontWindows(limit: number): Array<FrontWindow> | null
+
+/**
+ * macOS: the pid of the frontmost app (NSWorkspace frontmostApplication, the
+ * app that gets key events), read before the capture. Null on other
+ * platforms (Windows marks the foreground window in getFrontWindows instead)
+ * and when AppKit can't say.
+ */
+export declare function getFrontmostAppPid(): number | null
+
 export declare function getHardwareId(): string
 
 export declare function getInputDevices(): Array<AudioDeviceInfo>
@@ -466,6 +523,27 @@ export declare function verifyDodoKey(licenseKey: string, deviceLabel: string): 
  * The HTTP call runs on a libuv worker thread to prevent blocking the Node.js event loop.
  */
 export declare function verifyGumroadKey(licenseKey: string): Promise<unknown>
+
+export interface FrontWindow {
+  /** macOS kCGWindowNumber; Windows the HWND. */
+  id: number
+  pid: number
+  /** The owning app's name (macOS kCGWindowOwnerName; Windows the exe's file name). */
+  owner: string
+  /** Empty when unknown (macOS without Screen Recording permission). */
+  title: string
+  /**
+   * macOS: points, global display coordinates with the origin at the top
+   * left of the main display (Electron's screen coordinates). Windows:
+   * physical pixels.
+   */
+  x: number
+  y: number
+  width: number
+  height: number
+  /** Windows: this is GetForegroundWindow(). Always false on macOS. */
+  foreground: boolean
+}
 
 export interface WindowInfo {
   pid: number

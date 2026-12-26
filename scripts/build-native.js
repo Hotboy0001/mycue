@@ -8,6 +8,8 @@ const nativeModulePath = path.join(__dirname, '..', 'native-module');
 // sweep skips these; everything else matching '.node.stale-' is swept freely.
 const RESCUE_MARKER = '.rescue-last-good';
 const buildAllMacTargets = process.env.NATIVELY_BUILD_ALL_MAC_ARCHES === '1';
+// Bound native compiler memory and CPU by default; CI and developers can opt in to more jobs.
+process.env.CARGO_BUILD_JOBS ||= '2';
 const { resolveNativeFeatures, napiFeatureArgs } = require(path.join(__dirname, 'lib', 'native-features.cjs'));
 const nativeFeatures = resolveNativeFeatures(process.env);
 const featureArgs = napiFeatureArgs(nativeFeatures);

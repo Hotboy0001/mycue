@@ -163,7 +163,7 @@ function resolveManualChatBasePrompt(
   opts?: import('./llm/codingPromptSignals').CodingPromptSignals,
   // 'live' for the overlay's typed box and the phone mirror (the user says the
   // answer aloud), 'chat' for the launcher's reading surfaces. See
-  // BuildSystemPromptV2Input.surface.
+  // BuildSystemPromptInput.surface.
   surface: 'live' | 'chat' = 'chat',
   // The turn's diagram decision (diagramPromptSignals.ts). Omitted by callers
   // that have none — the result is then exactly what it was before.
@@ -171,10 +171,10 @@ function resolveManualChatBasePrompt(
 ): string {
   const tier = llmHelper?.getPromptTier?.() === 'tiny' ? 'local' as const : 'cloud' as const;
   try {
-    const { resolveV2SystemPrompt, v2TierForPromptTier } = require('./llm/promptSystemV2');
-    const v2 = resolveV2SystemPrompt({
+    const { resolveSystemPrompt, tierForPromptTier } = require('./llm/promptSystem');
+    const v2 = resolveSystemPrompt({
       action: 'answer',
-      tier: v2TierForPromptTier(llmHelper?.getPromptTier?.()),
+      tier: tierForPromptTier(llmHelper?.getPromptTier?.()),
       // Semantic coding activation: a coding turn gets the coding contract in
       // ANY mode (universal coding-answer contract, 2026-08-02).
       codingTask: opts?.codingTask,
@@ -458,7 +458,7 @@ export function initializeIpcHandlers(appState: AppState): void {
 
   const isLicensed = (): boolean => {
     try {
-      const { LicenseManager } = require('../premium/electron/services/LicenseManager');
+      const { LicenseManager } = require('./services/unavailableOfficialService');
       const lm = LicenseManager.getInstance();
       if (lm.isPremium() === true) return true;
       // A licence the seller no longer stands behind (held as refunded or on a
@@ -528,7 +528,7 @@ export function initializeIpcHandlers(appState: AppState): void {
     const cm = CredentialsManager.getInstance();
     if (!funnelDeviceId) {
       try {
-        const { LicenseManager } = require('../premium/electron/services/LicenseManager');
+        const { LicenseManager } = require('./services/unavailableOfficialService');
         const hwid = LicenseManager.getInstance().getHardwareId();
         // 'unavailable' is what every machine without the native module holds:
         // the absence of an id, not an id.
@@ -1494,7 +1494,7 @@ export function initializeIpcHandlers(appState: AppState): void {
       // no real licence: a paying user whose trial happens to lapse keeps theirs.
       let premium = false;
       try {
-        const { LicenseManager } = require('../premium/electron/services/LicenseManager');
+        const { LicenseManager } = require('./services/unavailableOfficialService');
         premium = LicenseManager.getInstance().isPremium();
       } catch { /* premium module absent — treat as not premium */ }
       if (!premium) clearActiveModeOnLicenseLoss();
@@ -1605,7 +1605,7 @@ export function initializeIpcHandlers(appState: AppState): void {
 
   safeHandle('license:activate', async (event, key: string) => {
     try {
-      const { LicenseManager } = require('../premium/electron/services/LicenseManager');
+      const { LicenseManager } = require('./services/unavailableOfficialService');
       const lm = LicenseManager.getInstance();
       // The Natively key whose licence this activation may replace: put back if
       // the pasted pack key cannot be saved for the AI (below).
@@ -1628,7 +1628,7 @@ export function initializeIpcHandlers(appState: AppState): void {
         try { details = lm.getLicenseDetails(); } catch { /* not a pack, as far as we can tell */ }
         const { isPackLicence } = require('./services/packs/packProRule') as typeof import('./services/packs/packProRule');
         if (isPackLicence(details?.provider, details?.plan)) {
-          const { normalizePastedKey } = require('../premium/electron/services/licenseVerifyPolicy') as LicenseVerifyPolicyModule;
+          const { normalizePastedKey } = require('./services/unavailableOfficialService') as LicenseVerifyPolicyModule;
           const pasted = normalizePastedKey(key);
           const { CredentialsManager } = require('./services/CredentialsManager');
           const cm = CredentialsManager.getInstance();
@@ -1682,7 +1682,7 @@ export function initializeIpcHandlers(appState: AppState): void {
   // say why. The licence itself stays stored (services/packs/packProRule.ts).
   safeHandle('license:get-details', async () => {
     try {
-      const { LicenseManager } = require('../premium/electron/services/LicenseManager');
+      const { LicenseManager } = require('./services/unavailableOfficialService');
       const details = LicenseManager.getInstance().getLicenseDetails();
       const { currentPackProBlock, currentPackProCauses } = require('./services/proAccess') as typeof import('./services/proAccess');
       const block = details?.isPremium ? currentPackProBlock() : null;
@@ -1706,7 +1706,7 @@ export function initializeIpcHandlers(appState: AppState): void {
   const runLicenceRecheck = async (): Promise<boolean> => {
     let lm: any;
     try {
-      lm = require('../premium/electron/services/LicenseManager').LicenseManager.getInstance();
+      lm = require('./services/unavailableOfficialService').LicenseManager.getInstance();
     } catch {
       // Open-source mycue build: no upstream server revocation check.
       return true;
@@ -2037,7 +2037,7 @@ export function initializeIpcHandlers(appState: AppState): void {
   });
   const hasPremiumLicenseManager = (() => {
     try {
-      require('../premium/electron/services/LicenseManager');
+      require('./services/unavailableOfficialService');
       return true;
     } catch {
       return false;
@@ -2089,7 +2089,7 @@ export function initializeIpcHandlers(appState: AppState): void {
   });
   safeHandle('license:deactivate', async () => {
     try {
-      const { LicenseManager } = require('../premium/electron/services/LicenseManager');
+      const { LicenseManager } = require('./services/unavailableOfficialService');
       // deactivate() is async — it calls the Dodo server to free the activation slot
       // before removing the local license file. Must be awaited.
       await LicenseManager.getInstance().deactivate();
@@ -2118,7 +2118,7 @@ export function initializeIpcHandlers(appState: AppState): void {
   });
   safeHandle('license:get-hardware-id', async () => {
     try {
-      const { LicenseManager } = require('../premium/electron/services/LicenseManager');
+      const { LicenseManager } = require('./services/unavailableOfficialService');
       return LicenseManager.getInstance().getHardwareId();
     } catch {
       return 'unavailable';
@@ -2504,6 +2504,21 @@ export function initializeIpcHandlers(appState: AppState): void {
         return { cancelled: true };
       }
       throw error;
+    }
+  });
+
+  // Active Window Screenshot (#849). A window that cannot be found is an
+  // answer, not a crash: the overlay shows `error` in its capture banner.
+  safeHandle('take-active-window-screenshot', async () => {
+    try {
+      const screenshotPath = await appState.takeActiveWindowScreenshot();
+      const preview = await appState.getImagePreview(screenshotPath);
+      prewarmPreparedJpeg(screenshotPath);
+      guideScreenshotTaken();
+      return { path: screenshotPath, preview };
+    } catch (error) {
+      console.warn('[IPC] take-active-window-screenshot failed:', error);
+      return { error: error instanceof Error ? error.message : String(error) };
     }
   });
 
@@ -3357,6 +3372,23 @@ export function initializeIpcHandlers(appState: AppState): void {
                   return w.trim() ? w : undefined;
                 } catch { return undefined; }
               })() : undefined,
+              // "list what i have told him so far": the speech of the WHOLE meeting, which the window above (ten
+              // minutes, 6,000 characters) does not hold. The composer lists the user's own lines from it, each with
+              // the question it answered. Only for that kind of question, so no other typed turn pays for it. See
+              // saidAloudNote in prompt-composer.ts.
+              ownSpeech: answerSurface === 'live' ? (() => {
+                try {
+                  const { asksOwnPastSpeech } = require('./context-intelligence/generation/prompt-composer') as typeof import('./context-intelligence/generation/prompt-composer');
+                  // A request to write the meeting up gets it too: the composer lists the user's own spoken next
+                  // steps from it (writeUpNextSteps.ts).
+                  const { writeUpNeedsOwnSpeech } = require('./context-intelligence/generation/writeUpNextSteps') as typeof import('./context-intelligence/generation/writeUpNextSteps');
+                  if (!asksOwnPastSpeech(v3Question) && !writeUpNeedsOwnSpeech(v3Question)) return undefined;
+                  const im: any = appState.getIntelligenceManager?.();
+                  if (typeof im?.getFormattedSpeech !== 'function') return undefined;
+                  const own = String(im.getFormattedSpeech(Number.POSITIVE_INFINITY) ?? '').split('\n').filter((line) => /^\[(?:ME|INTERVIEWER)\]: /.test(line)).join('\n');
+                  return /^\[ME\]: /m.test(own) ? own : undefined;
+                } catch { return undefined; }
+              })() : undefined,
               // Settings > Intelligence > Memory > "Chat history". Read HERE, not
               // in the bridge: context-intelligence has no dependency on the flag
               // registry (see contracts/retrieval-flags.ts for what the first one
@@ -3441,7 +3473,7 @@ export function initializeIpcHandlers(appState: AppState): void {
               // lazy `require` (any), so the literal gets no contextual type.
               // Mirrors BridgeInput.personaBase in engine-bridge.ts.
               personaBase: ({ codingTask }: { codingTask: boolean }) => {
-                const { resolveV2SystemPrompt, v2TierForPromptTier } = require('./llm/promptSystemV2');
+                const { resolveSystemPrompt, tierForPromptTier } = require('./llm/promptSystem');
                 // BARE CODE REQUEST on the V3 path. The legacy handler's
                 // prior-problem recall lives ~500 lines below and this path
                 // `return null`s long before reaching it, so on the DEFAULT
@@ -3531,9 +3563,9 @@ export function initializeIpcHandlers(appState: AppState): void {
                     return resolved;
                   } catch { return { codingTask: false } as import('./llm/codingPromptSignals').CodingPromptSignals; }
                 })();
-                const base = resolveV2SystemPrompt({
+                const base = resolveSystemPrompt({
                   action: 'answer',
-                  tier: v2TierForPromptTier(llmHelper?.getPromptTier?.()),
+                  tier: tierForPromptTier(llmHelper?.getPromptTier?.()),
                   activeMode: modeInfo,
                   codingTask: codingTask || codingSignals.codingTask || !!priorProblem,
                   codingTaskKind: codingSignals.codingTaskKind,
@@ -3742,7 +3774,7 @@ export function initializeIpcHandlers(appState: AppState): void {
                 const cvMode = modeInfo?.templateType ?? null;
                 const cvKind = cv.claimVerifierKind({ modeId: cvMode, question: String(message || ''), draft: finalText, surface: 'typed' });
                 if (cvKind && cvMode) {
-                  const cvSystem = cv.claimVerifierSystemPrompt(cvMode, 'typed', { noDocuments: cv.materialHasNoDocuments(composed.user) });
+                  const cvSystem = cv.claimVerifierInstructionsForDraft(cv.claimVerifierSystemPrompt(cvMode, 'typed', { noDocuments: cv.materialHasNoDocuments(composed.user) }), cvMode, finalText);
                   const run = await cv.runClaimVerifier({
                     answer: finalText,
                     material: composed.user,
@@ -3755,6 +3787,7 @@ export function initializeIpcHandlers(appState: AppState): void {
                     isSuperseded: () => !_chatStreams.isLive(senderId, myStreamId),
                     clean: (t) => require('./llm').cleanAnswerArtifacts?.(t) ?? t,
                     observe: secondaryStreamObserver('verification'),
+                    dropNotKnownAside: cv.editMayDropNotKnownAside(cvMode, finalText),
                   });
                   console.log(`[ClaimVerifier] typed kind=${cvKind} ${run.changed ? 'edited' : 'kept'} (${run.outcome}) ${run.ms}ms`);
                   if (run.changed) finalText = run.text;
@@ -5901,7 +5934,7 @@ export function initializeIpcHandlers(appState: AppState): void {
             // Restores the promotion the old `codingTask: isCodingChat`
             // argument carried (code review 2026-08-19). A bare "code?" /
             // "now optimize it" is PLANNED follow_up_answer, so answerType
-            // alone yields codingTask:false and promptSystemV2's
+            // alone yields codingTask:false and promptSystem's
             // coding_contract gate drops the block from the SYSTEM prompt
             // even though the user-channel contract is attached below.
             codingTurnPromoted: isCodingChat,
@@ -6099,7 +6132,7 @@ export function initializeIpcHandlers(appState: AppState): void {
           // misfires with "[[NO_ACTION]] real text…", the leading sentinel is
           // stripped before painting. Cheap prefix checks; helpers never throw.
           const { couldBecomeNoActionSentinel: _couldBeNoAction, stripLeadingNoActionSentinel: _stripNoAction } =
-            require('./llm/promptSystemV2') as typeof import('./llm/promptSystemV2');
+            require('./llm/promptSystem') as typeof import('./llm/promptSystem');
           let sentinelHold = true;
           // sendChunkGated: routes tokens through the defer buffer while deferring,
           // flushing to the real sendChunk once we've decided the first pass is a
@@ -7891,7 +7924,7 @@ export function initializeIpcHandlers(appState: AppState): void {
           // memory. The streaming sentinel-hold above guarantees nothing was
           // painted, so the substitute is the first thing the user sees.
           try {
-            const { shouldSuppressModelOutput: _isNoActionOut } = require('./llm/promptSystemV2') as typeof import('./llm/promptSystemV2');
+            const { shouldSuppressModelOutput: _isNoActionOut } = require('./llm/promptSystem') as typeof import('./llm/promptSystem');
             if (_isNoActionOut(rawResponseForVerify) || _isNoActionOut(fullResponse)) {
               const fb = "I don't have enough context from the conversation to answer that yet.";
               fullResponse = fb;
@@ -10513,6 +10546,21 @@ export function initializeIpcHandlers(appState: AppState): void {
       if (win.isDestroyed()) return;
       try {
         win.webContents.send('keep-overlay-size:changed', enabled);
+      } catch {
+        // Renderer may be tearing down between isDestroyed() and send.
+      }
+    });
+  });
+
+  // Settings › Overlay › "Text size" (overlayTextSize.ts): picked in the
+  // launcher, drawn by the overlay, also in the middle of a meeting. Same hop;
+  // only a number is passed on, and each window takes only the sizes it offers.
+  safeOn('overlay-text-size:set', (_event, size: unknown) => {
+    if (typeof size !== 'number' || !Number.isFinite(size)) return;
+    BrowserWindow.getAllWindows().forEach((win) => {
+      if (win.isDestroyed()) return;
+      try {
+        win.webContents.send('overlay-text-size:changed', size);
       } catch {
         // Renderer may be tearing down between isDestroyed() and send.
       }
@@ -13628,7 +13676,7 @@ export function initializeIpcHandlers(appState: AppState): void {
       // A key pasted with a quote, a "> " or a zero-width character in front of
       // it is stored as the key itself, not as that text.
       if (typeof apiKey === 'string' && /natively_sk_/i.test(apiKey)) {
-        const { normalizePastedKey } = require('../premium/electron/services/licenseVerifyPolicy') as LicenseVerifyPolicyModule;
+        const { normalizePastedKey } = require('./services/unavailableOfficialService') as LicenseVerifyPolicyModule;
         apiKey = normalizePastedKey(apiKey);
       }
       const routed = await routePastedNativelyKey(cm, apiKey); // a pack key may be held
@@ -13697,7 +13745,7 @@ export function initializeIpcHandlers(appState: AppState): void {
       // there is nothing to gain by detaching it and a billing bug to lose.
       if (apiKey) {
         try {
-          const { LicenseManager } = require('../premium/electron/services/LicenseManager');
+          const { LicenseManager } = require('./services/unavailableOfficialService');
           const result = await LicenseManager.getInstance().activateWithApiKey(apiKey);
           keyAuthenticated = !!result.success || (!result.keyRejected && /does not include Natively Pro/i.test(result.error || ''));
           if (result.success) {
@@ -13806,7 +13854,7 @@ export function initializeIpcHandlers(appState: AppState): void {
           require('./services/proEntitlementWiring').getProEntitlementReconciler().stop();
         } catch { /* wiring unavailable — nothing was pending */ }
         try {
-          const { LicenseManager } = require('../premium/electron/services/LicenseManager');
+          const { LicenseManager } = require('./services/unavailableOfficialService');
           const lm = LicenseManager.getInstance();
           // Only deactivate if the stored license is from a natively_api subscription.
           // Never touch Gumroad/Dodo lifetime licenses here.
@@ -14226,7 +14274,7 @@ export function initializeIpcHandlers(appState: AppState): void {
     //     changes nothing: the licence re-check schedule settles it later. A
     //     lifetime or Dodo licence is never touched (skipped).
     try {
-      const { LicenseManager } = require('../premium/electron/services/LicenseManager');
+      const { LicenseManager } = require('./services/unavailableOfficialService');
       const lm = LicenseManager.getInstance();
       const onPack = !!active && active === cm.getNativelyPackApiKey();
       let changed = false;
@@ -14307,7 +14355,7 @@ export function initializeIpcHandlers(appState: AppState): void {
     try {
       const { licenceIsPack } = require('./services/proAccess') as typeof import('./services/proAccess');
       if (!licenceIsPack()) return;
-      const { LicenseManager } = require('../premium/electron/services/LicenseManager');
+      const { LicenseManager } = require('./services/unavailableOfficialService');
       const lm = LicenseManager.getInstance();
       const left: string | undefined = cm.getNativelyApiKey();
       const moved = left && left !== TRIAL_SENTINEL_KEY
@@ -14374,7 +14422,7 @@ export function initializeIpcHandlers(appState: AppState): void {
       // must not be started.
       let hwid = '';
       try {
-        const { LicenseManager } = require('../premium/electron/services/LicenseManager');
+        const { LicenseManager } = require('./services/unavailableOfficialService');
         hwid = LicenseManager.getInstance().getHardwareId() || '';
       } catch {
         /* LicenseManager not available — handled by the guard below */
@@ -15050,7 +15098,7 @@ export function initializeIpcHandlers(appState: AppState): void {
       await step('speech provider', () => appState.reconfigureSttProvider());
       await step('licence', async () => {
         try {
-          const { LicenseManager } = require('../premium/electron/services/LicenseManager');
+          const { LicenseManager } = require('./services/unavailableOfficialService');
           await LicenseManager.getInstance().deactivate();
         } catch {
           /* LicenseManager not available in this build */
@@ -18915,7 +18963,9 @@ export function initializeIpcHandlers(appState: AppState): void {
     const userName = appState.getUserName?.() ?? null;
     const system = recipeSystemPrompt({ userName, today, calendar: calendarLine(new Date()) });
     const extraText = typeof extra === 'string' ? extra.slice(0, 500) : '';
-    const chat = (s: string, u: string) => llmHelper.chat(u, undefined, undefined, s, true /* skipModeInjection */);
+    // A recipe writes from the meeting only. The user's name for a signature is already in
+    // `system`; with the profile step on, the candidate persona replaced that prompt.
+    const chat = (s: string, u: string) => llmHelper.chat(u, undefined, undefined, s, true /* skipModeInjection */, true /* ignoreKnowledgeMode */);
     return _tracked(async () => {
       let recipeContext = context!;
       // Todos, tldr and the follow-up email run in steps (llm/recipePipeline.ts): the model
@@ -18968,15 +19018,17 @@ export function initializeIpcHandlers(appState: AppState): void {
     const cleanDescription = description.slice(0, CUSTOM_BUTTON_DESCRIPTION_MAX_CHARS);
     const llmHelper = appState.processingHelper?.getLLMHelper?.();
     if (!llmHelper) return { instruction: fallbackCustomButtonInstruction(cleanDescription), source: 'fallback' };
+    // The profile stays out of it: with Profile Intelligence on, the description
+    // was answered as an interview question and that answer saved as the button.
     return compileCustomButtonInstruction(cleanName, cleanDescription, (system, user) =>
-      llmHelper.chat(user, undefined, undefined, system, true /* skipModeInjection */));
+      llmHelper.chat(user, undefined, undefined, system, true /* skipModeInjection */, true /* ignoreKnowledgeMode */));
   });
 
   // A press of a custom button: its contract runs as a live helper does
   // (IntelligenceEngine.runCustomButton). The screenshot, when the button
   // takes one, was captured by the renderer through take-screenshot.
   safeHandle('generate-custom-button', async (_, input: unknown) => {
-    const { name, instruction, imagePaths, readMinutes } = (input && typeof input === 'object' ? input : {}) as { name?: unknown; instruction?: unknown; imagePaths?: unknown; readMinutes?: unknown };
+    const { name, instruction, description, imagePaths, readMinutes } = (input && typeof input === 'object' ? input : {}) as { name?: unknown; instruction?: unknown; description?: unknown; imagePaths?: unknown; readMinutes?: unknown };
     if (typeof name !== 'string' || !name.trim() || typeof instruction !== 'string') return { text: null };
     const paths = Array.isArray(imagePaths) ? imagePaths.filter((p): p is string => typeof p === 'string').slice(0, 5) : [];
     if (paths.length) {
@@ -18992,7 +19044,12 @@ export function initializeIpcHandlers(appState: AppState): void {
         }
       }
     }
-    const button = { name: Array.from(name.trim()).slice(0, 10).join(''), instruction: instruction.slice(0, 1200) };
+    // The description rides along in full: the contract is a short rewrite of it.
+    const button = {
+      name: Array.from(name.trim()).slice(0, 10).join(''),
+      instruction: instruction.slice(0, 1200),
+      description: typeof description === 'string' ? description.slice(0, 2000) : '',
+    };
     const { customButtonReadSeconds } = require('./llm/customButtons') as typeof import('./llm/customButtons');
     const readSeconds = customButtonReadSeconds(readMinutes);
     return _tracked(async () => {
@@ -19732,8 +19789,8 @@ export function initializeIpcHandlers(appState: AppState): void {
       // skipSystemPrompt=true). Flag off → legacy constants, unchanged.
       let v2EmailPrompt: string | null = null;
       try {
-        const { resolveV2SystemPrompt } = require('./llm/promptSystemV2');
-        v2EmailPrompt = resolveV2SystemPrompt({ action: 'followup_email', tier: 'cloud', activeMode: null });
+        const { resolveSystemPrompt } = require('./llm/promptSystem');
+        v2EmailPrompt = resolveSystemPrompt({ action: 'followup_email', tier: 'cloud', activeMode: null });
       } catch { /* legacy fallback below */ }
 
       // Build prompts
@@ -19747,6 +19804,9 @@ export function initializeIpcHandlers(appState: AppState): void {
         undefined,
         true,
         groqPrompt,
+        undefined,
+        undefined,
+        true, // ignoreKnowledgeMode: the email is about the meeting, not the resume
       );
 
       return emailBody;
@@ -21615,7 +21675,7 @@ export function initializeIpcHandlers(appState: AppState): void {
         // no knowledge-mode intercept — a clean generation call that routes through
         // the backend cascade (MiniMax when NATIVELY_FORCE_PRIMARY_GEN=minimax).
         const complete = async (system: string, user: string): Promise<string> => {
-          return await llmHelper.chat(user, undefined, undefined, system, true /* skipModeInjection */);
+          return await llmHelper.chat(user, undefined, undefined, system, true /* skipModeInjection */, true /* ignoreKnowledgeMode */);
         };
 
         const brief = {

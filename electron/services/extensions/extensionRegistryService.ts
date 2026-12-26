@@ -37,7 +37,7 @@ import { downloadExtensionPayload, type DownloadOptions } from './ExtensionPaylo
  * SPA shell: `/extensions/registry.json` returned 200 with `text/html`, which
  * fails at JSON.parse rather than failing honestly.
  */
-export const DEFAULT_REGISTRY_URL = 'https://api.natively.software/v1/extensions/registry.json';
+export const DEFAULT_REGISTRY_URL = '';
 
 /** How long a fetched registry is reused before going back to the network. */
 export const REGISTRY_CACHE_TTL_MS = 15 * 60 * 1000;
@@ -56,6 +56,7 @@ let cache: { url: string; snapshot: RegistrySnapshot } | null = null;
 /** Explicit argument wins, then the env override, then the product address. */
 export function resolveRegistryUrl(requested?: string): { ok: true; url: string } | { ok: false; error: string } {
   const candidate = (requested || process.env.NATIVELY_EXTENSION_REGISTRY_URL || DEFAULT_REGISTRY_URL).trim();
+  if (!candidate) return { ok: false, error: 'registry_not_configured' };
   try {
     const parsed = new URL(candidate);
     // https only: a renderer-supplied string must not become a file:// read or

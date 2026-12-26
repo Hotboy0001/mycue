@@ -125,8 +125,11 @@ const MockupNativelyInterface = ({ opacity, theme }: { opacity: number; theme: M
     <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none select-none bg-transparent">
         {/* Shifted up enough to clear the opacity-slider-card, which stays
             visible (and in its normal in-flow position) during the preview —
-            see #opacity-slider-card's z-index override in startPreviewingOpacity(). */}
-        <OverlayMockup id="mockup-natively-interface" className="pointer-events-none -mt-96" opacity={opacity} theme={theme} />
+            see #opacity-slider-card's z-index override in startPreviewingOpacity().
+            A larger Text size makes the mockup taller (131px per 100%): the
+            shift gives that back, so it grows downwards and its top stays in
+            the window. */}
+        <OverlayMockup id="mockup-natively-interface" className="pointer-events-none mt-[calc(-24rem+max(0px,(var(--ov-text,1)-1)*131px))]" opacity={opacity} theme={theme} />
     </div>
 );
 
@@ -3705,6 +3708,20 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                         <KeyRecorder
                                                             currentKeys={shortcuts.selectiveScreenshot}
                                                             onSave={(keys) => updateShortcut('selectiveScreenshot', keys)}
+                                                        />
+                                                    </div>
+                                                </div>
+                                                {/* The focused window only (#849). No key by default. */}
+                                                <div className="flex items-center justify-between py-1.5 group">
+                                                    <div className="flex items-center gap-3">
+                                                        <span className="text-text-tertiary group-hover:text-text-primary transition-colors w-5 flex justify-center"><AppWindow size={14} /></span>
+                                                        <span className="text-sm text-text-secondary font-medium group-hover:text-text-primary transition-colors">{t('Active Window Screenshot')}</span>
+                                                    </div>
+                                                    <div className="flex items-center gap-2">
+                                                        {renderShortcutConflictBadge('activeWindowScreenshot')}
+                                                        <KeyRecorder
+                                                            currentKeys={shortcuts.activeWindowScreenshot}
+                                                            onSave={(keys) => updateShortcut('activeWindowScreenshot', keys)}
                                                         />
                                                     </div>
                                                 </div>

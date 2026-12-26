@@ -1,3 +1,4 @@
+import { managedApiConfigured } from './nativelyApiBase';
 /**
  * CredentialsManager - Secure storage for API keys and service account paths
  * Uses Electron's safeStorage API for encryption at rest
@@ -1137,6 +1138,7 @@ export class CredentialsManager {
 
     public getSttProvider(): 'none' | 'google' | 'groq' | 'openai' | 'deepgram' | 'elevenlabs' | 'azure' | 'ibmwatson' | 'soniox' | 'qwen' | 'nvidia_nim' | 'natively' | 'local-whisper' | 'apple-speech' {
         const provider = this.credentials.sttProvider || 'none';
+        if (!managedApiConfigured()) return provider === 'natively' ? 'none' : provider;
         // Self-heal: if provider is 'none' but a Natively key exists, the user is in a
         // broken state (key cleared then re-entered via a path that skipped auto-promote,
         // or credentials restored from backup). Silently restore to 'natively' so STT works.
@@ -1248,7 +1250,8 @@ export class CredentialsManager {
         // the same prompt (measured), and faster output streaming — the
         // Cluely-class interactive latency target. Full Flash / Pro remain
         // user-selectable for harder problems.
-        return this.credentials.defaultModel || 'gemini-3.1-flash-lite';
+        const model = this.credentials.defaultModel;
+        return (!managedApiConfigured() && model === 'natively') ? 'gemini-3.1-flash-lite' : (model || 'gemini-3.1-flash-lite');
     }
 
     /**
@@ -1432,16 +1435,17 @@ export class CredentialsManager {
      * Every request, the voice pipeline, retrieval and the pack clock read this.
      */
     public getNativelyApiKey(now: number = Date.now()): string | undefined {
+        if (!managedApiConfigured()) return undefined;
         return this.isNativelyPackInUse(now) ? this.credentials.nativelyPackApiKey : this.credentials.nativelyApiKey;
     }
 
     /** The saved (main) Natively key, whatever is in use right now. */
     public getMainNativelyApiKey(): string | undefined {
-        return this.credentials.nativelyApiKey;
+        return managedApiConfigured() ? this.credentials.nativelyApiKey : undefined;
     }
 
     public getNativelyPackApiKey(): string | undefined {
-        return this.credentials.nativelyPackApiKey;
+        return managedApiConfigured() ? this.credentials.nativelyPackApiKey : undefined;
     }
 
     public getNativelyPackInUseUntil(): string | undefined {
@@ -2398,7 +2402,7 @@ export class CredentialsManager {
 
     // ── Free Trial ─────────────────────────────────────────────
     public getTrialToken(): string | undefined {
-        return this.credentials.trialToken;
+        return managedApiConfigured() ? this.credentials.trialToken : undefined;
     }
 
     public getTrialExpiresAt(): string | undefined {

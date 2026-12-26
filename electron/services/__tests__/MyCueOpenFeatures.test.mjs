@@ -5,14 +5,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-import { openAutoAnswerPremium } from '../autoAnswer/index.ts';
-import {
-  NegotiationConversationTracker,
-  textHasCompEvidence,
-} from '../knowledge/profile/NegotiationConversationTracker.ts';
-import { KnowledgeDatabaseManager } from '../knowledge/profile/KnowledgeDatabaseManager.ts';
-import { KnowledgeOrchestrator } from '../knowledge/profile/KnowledgeOrchestrator.ts';
-import { DocType } from '../knowledge/profile/types.ts';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+const require = createRequire(import.meta.url);
+const dist = fileURLToPath(new URL('../../../dist-electron/electron/services/', import.meta.url));
+const { openAutoAnswerPremium } = require(path.join(dist, 'autoAnswer/index.js'));
+const { NegotiationConversationTracker, textHasCompEvidence } = require(path.join(dist, 'knowledge/profile/NegotiationConversationTracker.js'));
+const { KnowledgeDatabaseManager } = require(path.join(dist, 'knowledge/profile/KnowledgeDatabaseManager.js'));
+const { KnowledgeOrchestrator } = require(path.join(dist, 'knowledge/profile/KnowledgeOrchestrator.js'));
+const { DocType } = require(path.join(dist, 'knowledge/profile/types.js'));
 
 test('AutoAnswer engine dispatches judged interviewer question and cancels on user barge-in', async () => {
   const dispatched = [];

@@ -21,6 +21,12 @@ import { OWN_KEY_REFUSED_RU, OWN_KEY_REFUSED_ZH, OWN_KEY_REFUSED_JA, OWN_KEY_REF
 import { PURCHASE_REASON_RU, PURCHASE_REASON_ZH, PURCHASE_REASON_JA, PURCHASE_REASON_ES, PURCHASE_REASON_PT } from './i18n.purchaseReason';
 import { FOUND_US_RU, FOUND_US_ZH, FOUND_US_JA, FOUND_US_ES, FOUND_US_PT } from './i18n.foundUs';
 
+import { ACTIVE_WINDOW_SCREENSHOT_RU, ACTIVE_WINDOW_SCREENSHOT_ZH, ACTIVE_WINDOW_SCREENSHOT_JA, ACTIVE_WINDOW_SCREENSHOT_ES, ACTIVE_WINDOW_SCREENSHOT_PT } from './i18n.activeWindowScreenshot';
+
+import { ANSWER_START_IN_VIEW_RU, ANSWER_START_IN_VIEW_ZH, ANSWER_START_IN_VIEW_JA, ANSWER_START_IN_VIEW_ES, ANSWER_START_IN_VIEW_PT } from './i18n.answerStartInView';
+
+import { OVERLAY_TEXT_SIZE_RU, OVERLAY_TEXT_SIZE_ZH, OVERLAY_TEXT_SIZE_JA, OVERLAY_TEXT_SIZE_ES, OVERLAY_TEXT_SIZE_PT } from './i18n.overlayTextSize';
+
 // ─── Lightweight in-house i18n ────────────────────────────────────────────────
 // No external dependency. `t(englishText)` returns the translation for the
 // active language (ru / zh / ja / es / pt), falling back to the English source when
@@ -71,6 +77,9 @@ const RU: Record<string, string> = {
     ...STT_STATUS_RU,
     ...SCREENSHOT_SCREEN_RU,
     ...SCREENSHOT_QUESTION_RU,
+    ...OVERLAY_TEXT_SIZE_RU,
+    ...ANSWER_START_IN_VIEW_RU,
+    ...ACTIVE_WINDOW_SCREENSHOT_RU,
     ...ANSWER_LENGTH_RU,
     ...COHERE_SPEECH_RU,
     ...KEY_RESEND_RU,
@@ -327,6 +336,9 @@ const ZH: Record<string, string> = {
     ...STT_STATUS_ZH,
     ...SCREENSHOT_SCREEN_ZH,
     ...SCREENSHOT_QUESTION_ZH,
+    ...OVERLAY_TEXT_SIZE_ZH,
+    ...ANSWER_START_IN_VIEW_ZH,
+    ...ACTIVE_WINDOW_SCREENSHOT_ZH,
     ...ANSWER_LENGTH_ZH,
     ...COHERE_SPEECH_ZH,
     ...KEY_RESEND_ZH,
@@ -358,6 +370,9 @@ const JA: Record<string, string> = {
     ...STT_STATUS_JA,
     ...SCREENSHOT_SCREEN_JA,
     ...SCREENSHOT_QUESTION_JA,
+    ...OVERLAY_TEXT_SIZE_JA,
+    ...ANSWER_START_IN_VIEW_JA,
+    ...ACTIVE_WINDOW_SCREENSHOT_JA,
     ...ANSWER_LENGTH_JA,
     ...COHERE_SPEECH_JA,
     ...KEY_RESEND_JA,
@@ -388,6 +403,9 @@ const ES: Record<string, string> = {
     ...STT_STATUS_ES,
     ...SCREENSHOT_SCREEN_ES,
     ...SCREENSHOT_QUESTION_ES,
+    ...OVERLAY_TEXT_SIZE_ES,
+    ...ANSWER_START_IN_VIEW_ES,
+    ...ACTIVE_WINDOW_SCREENSHOT_ES,
     ...ANSWER_LENGTH_ES,
     ...COHERE_SPEECH_ES,
     ...KEY_RESEND_ES,
@@ -418,6 +436,9 @@ const PT: Record<string, string> = {
     ...STT_STATUS_PT,
     ...SCREENSHOT_SCREEN_PT,
     ...SCREENSHOT_QUESTION_PT,
+    ...OVERLAY_TEXT_SIZE_PT,
+    ...ANSWER_START_IN_VIEW_PT,
+    ...ACTIVE_WINDOW_SCREENSHOT_PT,
     ...ANSWER_LENGTH_PT,
     ...COHERE_SPEECH_PT,
     ...KEY_RESEND_PT,

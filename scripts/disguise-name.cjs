@@ -39,6 +39,6 @@
 //     "Natively" and the NS*UsageDescription strings ("Natively needs …").
 // ────────────────────────────────────────────────────────────────────────────
 module.exports = {
-  darwin: 'Natively',
-  win32: 'Natively',
+  darwin: 'MyCue',
+  win32: 'MyCue',
 };

@@ -500,8 +500,8 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ onNavigate, onOpenMo
                 indented — that is the duplicate-icon fix, not an oversight. */}
             <section>
                 <SettingsSectionHeading
-                    title={t('About Natively')}
-                    subtitle={t('Designed to be invisible, intelligent, and trusted.')}
+                    title={t('About MyCue')}
+                    subtitle={'This project is based on Natively, originally developed by Natively AI Private Limited.'}
                 />
                 <div className={ROW_GROUP}>
                     <SettingsRow

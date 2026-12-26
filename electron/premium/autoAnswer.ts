@@ -302,18 +302,12 @@ export function loadAutoAnswerPremium(load?: () => unknown): AutoAnswerPremium {
     if (loaded && !load) return loaded;
     let mod: AutoAnswerPremium = UNAVAILABLE_AUTO_ANSWER;
     try {
-        const m = (load ? load() : require('../../premium/electron/autoAnswer')) as { autoAnswerPremium?: AutoAnswerPremium } | null;
-        if (m?.autoAnswerPremium?.available) mod = m.autoAnswerPremium;
-    } catch {
-        // Private premium submodule absent: fall back to the open-source mycue Auto Answer engine.
-        if (!load) {
-            try {
-                const { openAutoAnswerPremium } = require('../services/autoAnswer') as typeof import('../services/autoAnswer');
-                mod = openAutoAnswerPremium;
-            } catch (err) {
-                console.warn('[AutoAnswer] Open-source engine failed to load:', err);
-            }
-        }
+        const candidate = load
+            ? (load() as { autoAnswerPremium?: AutoAnswerPremium } | null)?.autoAnswerPremium
+            : (require('../services/autoAnswer') as typeof import('../services/autoAnswer')).openAutoAnswerPremium;
+        if (candidate?.available) mod = candidate;
+    } catch (error) {
+        if (!load) console.warn('[AutoAnswer] Local engine failed to load:', error);
     }
     if (!load) loaded = mod;
     return mod;

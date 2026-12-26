@@ -87,7 +87,7 @@ async function recheckPro(reason: string | undefined, onProLost: () => void): Pr
   if (reason) broadcast('pack-ended', { reason });
   let lm: any = null;
   try {
-    const { LicenseManager } = require('../../../premium/electron/services/LicenseManager');
+    const { LicenseManager } = require('../unavailableOfficialService');
     lm = LicenseManager.getInstance();
   } catch {
     return; // open-source build: no Pro to take away

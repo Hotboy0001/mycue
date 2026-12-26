@@ -33,7 +33,7 @@ import { fileURLToPath, createRequire } from 'node:url';
 const require = createRequire(import.meta.url);
 const APP_NAME = require('./disguise-name.cjs').darwin;
 
-const REPO = 'Natively-AI-assistant/natively-cluely-ai-assistant';
+const REPO = 'agmmnn/mycue';
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CASK_PATH = path.join(REPO_ROOT, 'packaging', 'homebrew', 'Casks', 'natively.rb');
 

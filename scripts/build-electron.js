@@ -12,11 +12,6 @@ const { build, context } = require('esbuild');
 // TS7-legal setting) — and tsc has not been the emitter for dist-electron for a
 // long time anyway. Type-checking in watch mode is `tsc --noEmit --watch`.
 const WATCH = process.argv.includes('--watch');
-// Fork pull requests cannot receive the repository secret needed to fetch the
-// private premium submodule. This opt-in mode still bundles every core Electron
-// entrypoint, but leaves private runtime imports unresolved for the packaged
-// premium build to supply. Normal development and release builds are unchanged.
-const CORE_SMOKE = process.env.NATIVELY_CORE_SMOKE === '1';
 const BUILD_ALL_ENTRIES = process.env.MYCUE_BUILD_ALL_ENTRIES === '1' || process.argv.includes('--all');
 const path = require('path');
 const fs = require('fs');
@@ -43,47 +38,43 @@ const RUNTIME_ENTRYPOINTS = [
 
 const entryPoints = [];
 
-// Function to recursively find all .ts files in a directory
-const findTs = (dir) => {
-  const results = [];
-  for (const f of fs.readdirSync(dir, { withFileTypes: true })) {
-    const full = path.join(dir, f.name);
-    if (f.isDirectory()) results.push(...findTs(full));
-    else if (f.name.endsWith('.ts') && !f.name.endsWith('.d.ts')) results.push(full);
-  }
-  return results;
-};
-
-const electronDir = path.resolve(rootDir, 'electron');
-const premiumDir = path.resolve(rootDir, 'premium/electron');
-const hasPremiumCheckout = fs.existsSync(premiumDir);
-
-if (BUILD_ALL_ENTRIES) {
-  if (fs.existsSync(electronDir)) {
-    entryPoints.push(...findTs(electronDir).map(f => path.relative(rootDir, f)));
-  }
-  if (hasPremiumCheckout) {
-    entryPoints.push(...findTs(premiumDir).map(f => path.relative(rootDir, f)));
-  }
-} else {
-  for (const rel of RUNTIME_ENTRYPOINTS) {
-    if (fs.existsSync(path.resolve(rootDir, rel))) {
-      entryPoints.push(rel);
+// A test build transpiles each module once. Copy non-TypeScript modules
+// without bundling them into every caller, so they retain their normal paths.
+const copiedModules = [];
+function collectModules(dir) {
+  for (const file of fs.readdirSync(dir, { withFileTypes: true })) {
+    const fullPath = path.join(dir, file.name);
+    if (file.isDirectory()) {
+      if (!['__tests__', 'fixtures', 'test-fixtures', 'node_modules'].includes(file.name)) {
+        collectModules(fullPath);
+      }
+    } else if (/\.tsx?$/.test(file.name) && !file.name.endsWith('.d.ts')) {
+      entryPoints.push(path.relative(rootDir, fullPath));
+    } else if (/\.(?:mjs|cjs|js|json|proto|html)$/.test(file.name)) {
+      copiedModules.push(path.relative(rootDir, fullPath));
     }
   }
 }
 
-const start = Date.now();
+if (BUILD_ALL_ENTRIES) {
+  for (const directory of ['electron', 'src/lib', 'src/types']) {
+    collectModules(path.join(rootDir, directory));
+  }
+} else {
+  for (const relativePath of RUNTIME_ENTRYPOINTS) {
+    if (fs.existsSync(path.resolve(rootDir, relativePath))) entryPoints.push(relativePath);
+  }
+}
 
-const coreSmokePremiumExternalPlugin = {
-  name: 'core-smoke-premium-external',
-  setup(esbuild) {
-    esbuild.onResolve({ filter: /^(?:\.\.\/)+premium(?:\/|$)/ }, (args) => ({
-      path: args.path,
-      external: true,
-    }));
-  },
-};
+for (const argument of process.argv.filter(value => value.startsWith('--entry='))) {
+  const relativePath = argument.slice('--entry='.length);
+  if (!relativePath.startsWith('electron/') || !relativePath.endsWith('.ts') || !fs.existsSync(path.resolve(rootDir, relativePath))) {
+    throw new Error(`Invalid Electron test entrypoint: ${relativePath}`);
+  }
+  if (!entryPoints.includes(relativePath)) entryPoints.push(relativePath);
+}
+
+const start = Date.now();
 
 // Calendar sync's Google client secret is baked in here rather than committed:
 // see scripts/lib/calendar-client-secret.cjs. Empty when unset, which leaves
@@ -116,16 +107,14 @@ const buildOptions = {
     [MICROSOFT_ID_EXPRESSION]: JSON.stringify(microsoftCalendar.clientId),
     [MICROSOFT_TENANT_EXPRESSION]: JSON.stringify(microsoftCalendar.tenant),
   },
-  bundle: true,           // resolve all static + dynamic imports so postProcessor
-                         // is inlined and the path rewrite works (vs bundle:false
-                         // which copies files as-is and leaves unresolved relative paths)
+  bundle: !BUILD_ALL_ENTRIES, // Runtime: bundle the entrypoints. Tests: transpile the shared graph.
   outdir: outDir,
   outbase: rootDir,       // preserve directory structure (electron/main.ts → dist-electron/electron/main.js)
   platform: 'node',
   target: 'node20',
   format: 'cjs',          // Electron loads package.json main as CommonJS in this repo
                           // (package.json has no "type": "module").
-  external: [
+  ...(!BUILD_ALL_ENTRIES ? { external: [
     'electron',
     'better-sqlite3',
     'keytar',
@@ -176,27 +165,15 @@ const buildOptions = {
     // keeps the same runtime lookup: sharp and @img/** are shipped in
     // node_modules and listed in build.asarUnpack.
     'sharp',
-  ],
-  sourcemap: true,
+  ] } : {}),
+  sourcemap: !BUILD_ALL_ENTRIES && process.env.MYCUE_SOURCEMAPS === '1',
   jsx: 'automatic',
   loader: {
     '.ts': 'ts',
     '.js': 'js',
   },
-  plugins: (CORE_SMOKE || !hasPremiumCheckout) ? [coreSmokePremiumExternalPlugin] : [],
-  // EVAL-ONLY DNS fix, injected at the very top of every output bundle (runs
-  // BEFORE esbuild's deferred __esm module initializers — a top-level statement
-  // inside main.ts gets wrapped in a lazy init that never ran at process start).
-  // Under the real-UI eval's rapid app-relaunch load, macOS getaddrinfo returns
-  // spurious ENOTFOUND for api.natively.software (a Railway CNAME), failing the
-  // app's fetch() to /v1/pro/verify and /v1/chat and corrupting the eval — even
-  // though `dig`/dns.resolve4 resolve it fine. We reroute dns.lookup for that one
-  // host to dns.resolve4 (direct DNS query, no getaddrinfo cache). Gated on
-  // NATIVELY_UI_EVAL='1' and idempotent (__nativelyDnsPinned guard), so it is a
-  // strict no-op in production and across the multiple bundles that carry it.
-  banner: {
-    js: `try{if(process.env.NATIVELY_UI_EVAL==='1'&&!globalThis.__nativelyDnsPinned){globalThis.__nativelyDnsPinned=1;var __dns=require('dns');var __ol=__dns.lookup.bind(__dns);__dns.lookup=function(h,o,cb){if(typeof o==='function'){cb=o;o={};}if(h==='api.natively.software'){return __dns.resolve4(h,function(e,a){if(e||!a||!a.length)return __ol(h,o,cb);if(o&&o.all)return cb(null,[{address:a[0],family:4}]);return cb(null,a[0],4);});}return __ol(h,o,cb);};console.log('[eval] dns.lookup→resolve4 pinned for api.natively.software');}}catch(__e){try{console.warn('[eval] dns pin banner failed:',__e&&__e.message);}catch(_){}}`,
-  },
+  // Compare before writing so an unchanged test build does not rewrite files.
+  write: WATCH,
   logLevel: 'warning',
 };
 
@@ -217,13 +194,32 @@ const ASSETS = [
 ];
 
 const copyAssets = () => {
-  for (const asset of ASSETS) {
+  const files = [...ASSETS, ...copiedModules.map(relativePath => ({ from: relativePath, to: relativePath }))];
+  for (const asset of files) {
     const src = path.resolve(rootDir, asset.from);
     const dest = path.resolve(outDir, asset.to);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
-    fs.copyFileSync(src, dest);
+    if (!fs.existsSync(dest) || !fs.readFileSync(src).equals(fs.readFileSync(dest))) fs.copyFileSync(src, dest);
   }
 };
+
+// The output directory is generated and ignored by Git. A mode change discards
+// bundles produced by the other mode, including obsolete giant source maps.
+const mode = BUILD_ALL_ENTRIES ? 'modules-v1' : 'runtime-v1';
+const marker = path.join(outDir, '.mycue-build-mode');
+if (!fs.existsSync(marker) || fs.readFileSync(marker, 'utf8') !== mode) {
+  fs.rmSync(outDir, { recursive: true, force: true });
+  fs.mkdirSync(outDir, { recursive: true });
+  fs.writeFileSync(marker, mode);
+}
+function writeChangedFiles(result) {
+  for (const file of result.outputFiles ?? []) {
+    const bytes = Buffer.from(file.contents);
+    if (fs.existsSync(file.path) && fs.readFileSync(file.path).equals(bytes)) continue;
+    fs.mkdirSync(path.dirname(file.path), { recursive: true });
+    fs.writeFileSync(file.path, bytes);
+  }
+}
 
 if (WATCH) {
   context(buildOptions).then(async (ctx) => {
@@ -235,10 +231,8 @@ if (WATCH) {
     console.log('[build-electron] watching for changes...');
   }).catch(onFailure);
 } else {
-  if (CORE_SMOKE) {
-    console.log('[build-electron] Core smoke mode: private premium imports are external');
-  }
-  build(buildOptions).then(() => {
+  build(buildOptions).then((result) => {
+    writeChangedFiles(result);
     copyAssets();
     console.log(`[build-electron] Done in ${Date.now() - start}ms`);
   }).catch(onFailure);

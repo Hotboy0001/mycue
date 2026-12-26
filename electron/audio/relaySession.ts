@@ -1,3 +1,4 @@
+import { nativelySpeechUrl } from '../services/nativelyApiBase';
 /**
  * relaySession.ts — Phase 7/8 STT relay pre-flight session resolver.
  *
@@ -88,7 +89,7 @@ export interface ResolveRelaySessionOpts {
 }
 
 const DEFAULT_TIMEOUT_MS = 4000;
-const HARDCODED_RAILWAY_URL = 'wss://api.natively.software/v1/transcribe';
+const HARDCODED_RAILWAY_URL = nativelySpeechUrl();
 
 // ── Resolver ───────────────────────────────────────────────────────────────
 

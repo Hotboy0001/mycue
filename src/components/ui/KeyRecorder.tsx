@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { X, Check } from 'lucide-react';
 import { isRepresentableKey } from '../../utils/keyboardUtils';
+import { getPlatformShortcut } from '../../utils/platformUtils';
+import { useT } from '../../i18n';
 
 interface KeyRecorderProps {
     currentKeys: string[];
@@ -9,6 +11,7 @@ interface KeyRecorderProps {
 }
 
 export const KeyRecorder: React.FC<KeyRecorderProps> = ({ currentKeys, onSave, className }) => {
+    const t = useT();
     const [isRecording, setIsRecording] = useState(false);
     const [recordedKeys, setRecordedKeys] = useState<string[]>([]);
     const inputRef = useRef<HTMLDivElement>(null);
@@ -85,10 +88,17 @@ export const KeyRecorder: React.FC<KeyRecorderProps> = ({ currentKeys, onSave, c
                     {/* Grows out of the keycaps (settings-control-in) and, until a
                         key lands, sweeps like the overlay's Thinking label so an
                         armed recorder reads as listening (src/index.css). */}
-                    {recordedKeys.length > 0 ? recordedKeys.join(' + ') : <span className="settings-listening">Press keys...</span>}
+                    {recordedKeys.length > 0 ? getPlatformShortcut(recordedKeys).join(' + ') : <span className="settings-listening">Press keys...</span>}
                 </div>
             ) : (
                 <div className="flex items-center gap-1 settings-control-in">
+                    {/* A shortcut with no key (Active Window Screenshot by default)
+                        still needs something to click. */}
+                    {currentKeys.length === 0 && (
+                        <span className="bg-bg-input text-text-tertiary h-6 px-2 rounded-md text-xs font-sans flex items-center justify-center shadow-sm border border-dashed border-border-subtle group-hover:border-text-tertiary group-hover:text-text-secondary transition-colors">
+                            {t('Not set')}
+                        </span>
+                    )}
                     {currentKeys.map((k, i) => {
                         let displayKey = k;
                         if (k === 'ArrowUp') displayKey = '↑';

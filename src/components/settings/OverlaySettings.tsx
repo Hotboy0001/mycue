@@ -11,13 +11,15 @@
 // Natively notepad (the notes window, drawn here by NotesWindow itself with
 // sample notes), and the page shows that one.
 //
+// Text size sits above the preview, which draws the overlay at that size.
+//
 // The preview is scaled to fit the page (the overlay card is 600px, the page
 // column narrower), so dragging is done by hand rather than with Framer's
 // Reorder: the pointer is turned into the preview's own pixels by the scale,
 // and buttons slide to their new places with a FLIP transform.
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
-import { AlignLeft, AppWindow, Camera, ChevronDown, Layout, Monitor, NotebookPen, RotateCcw } from 'lucide-react';
+import { ALargeSmall, AlignLeft, AppWindow, ArrowUpToLine, Camera, ChevronDown, Layout, Monitor, NotebookPen, RotateCcw } from 'lucide-react';
 import NotesWindow, { type NotesWindowPreview } from '../NotesWindow';
 import { NOTEPAD_DEMO_PEOPLE, NOTEPAD_DEMO_TEMPLATE, NOTEPAD_DEMO_THEM, NOTEPAD_DEMO_TITLE } from '../notes/notepadDemo';
 import { useT } from '../../i18n';
@@ -41,6 +43,9 @@ import { BOX_FOCUS, CustomButtonsSection, TEXT_BTN } from './OverlayCustomButton
 import { OverlayChipContent, OverlayMockup, overlayChipClass, useOverlayAppearance } from './OverlayMockup';
 import { Presence, SETTINGS_CARD, SettingsMenu, SettingsRow, SettingsSectionHeading } from './SettingsRow';
 import { useScreenshotPresetPrompt, DEFAULT_SCREENSHOT_PROMPT, SCREENSHOT_PRESET_PROMPT_MAX } from '../../lib/screenshotPrompt';
+import { useKeepAnswerStartInView } from '../../lib/answerStartInView';
+import { OVERLAY_TEXT_SIZES, setOverlayTextSize, useOverlayTextSize } from '../../lib/overlayTextSize';
+import { SettingsToggle } from './SettingsToggle';
 import { failureText } from '../../lib/proRefusal.mjs';
 
 /** The overlay card's width (OverlayMockup's w-[600px]); the preview scales it down to the page. */
@@ -343,6 +348,71 @@ const Preview: React.FC<{ opacity: number; theme: MeetingInterfaceTheme }> = ({ 
     );
 };
 
+/**
+ * How large the overlay's words are (overlayTextSize.ts, issue #673). It sits
+ * above the demo overlay, which redraws at the picked size as you pick; under
+ * it, the row would move with the demo's height. The control is Answer
+ * length's: one pill under equal cells. A meeting that is open follows at once.
+ */
+const OverlayTextSizeRow: React.FC = () => {
+    const t = useT();
+    const size = useOverlayTextSize();
+    const cells = useRef<Array<HTMLButtonElement | null>>([]);
+    const index = OVERLAY_TEXT_SIZES.indexOf(size);
+    // A radio group: one tab stop, the arrows move and pick. No wrap: past the
+    // largest is not the smallest.
+    const onKeyDown = (e: React.KeyboardEvent) => {
+        const step = e.key === 'ArrowRight' || e.key === 'ArrowUp' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowDown' ? -1 : 0;
+        if (!step) return;
+        e.preventDefault();
+        const next = Math.min(OVERLAY_TEXT_SIZES.length - 1, Math.max(0, index + step));
+        cells.current[next]?.focus();
+        setOverlayTextSize(OVERLAY_TEXT_SIZES[next]);
+    };
+
+    return (
+        <div className={`${SETTINGS_CARD} mb-3`}>
+            <SettingsRow
+                icon={<ALargeSmall size={20} />}
+                title={t('Text size')}
+                description={t('Answers, transcript and typing at {n} px').replace('{n}', String(size))}
+                descriptionKey={String(size)}
+                control={
+                    <div
+                        role="radiogroup"
+                        aria-label={t('Text size')}
+                        onKeyDown={onKeyDown}
+                        className="relative grid grid-cols-5 rounded-lg border border-border-subtle bg-bg-input p-0.5"
+                    >
+                        <span
+                            aria-hidden="true"
+                            className="absolute inset-y-0.5 left-0.5 rounded-md border border-border-subtle bg-bg-component shadow-sm transition-transform duration-[250ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+                            style={{ width: 'calc((100% - 4px) / 5)', transform: `translateX(${index * 100}%)` }}
+                        />
+                        {OVERLAY_TEXT_SIZES.map((o, i) => (
+                            <button
+                                key={o}
+                                ref={(el) => { cells.current[i] = el; }}
+                                type="button"
+                                role="radio"
+                                aria-checked={o === size}
+                                aria-label={`${o} px`}
+                                tabIndex={o === size ? 0 : -1}
+                                onClick={() => setOverlayTextSize(o)}
+                                className={`relative z-10 rounded-md px-2.5 py-1 text-xs font-medium tabular-nums transition-colors duration-150 ease-out ${
+                                    o === size ? 'text-text-primary' : 'text-text-secondary hover:text-text-primary'
+                                }`}
+                            >
+                                {o}
+                            </button>
+                        ))}
+                    </div>
+                }
+            />
+        </div>
+    );
+};
+
 const StylePicker: React.FC<{ theme: MeetingInterfaceTheme; onChange: (theme: MeetingInterfaceTheme) => void }> = ({ theme, onChange }) => {
     const t = useT();
     const [open, setOpen] = useState(false);
@@ -520,6 +590,30 @@ const NotepadPreview: React.FC = () => (
 // Inside a card the field takes the fill of the card's own controls (index.css,
 // `.bg-bg-card .bg-bg-component`); the editor's bg-card box would vanish into it.
 const FIELD = 'rounded-xl border border-border-subtle bg-[color:color-mix(in_srgb,var(--text-primary)_5%,var(--bg-card))] transition-[border-color,background-color] duration-200 ease-out';
+
+// Issue #854: an answer you asked for stops scrolling at its first line
+// (NativelyInterface, answerStartHoldIdRef). Off by default. Overlay only: the
+// meeting notepad has its own chat.
+const AnswerStartInViewRow: React.FC = () => {
+    const t = useT();
+    const [enabled, setEnabled] = useKeepAnswerStartInView();
+    return (
+        <div className={SETTINGS_CARD}>
+            <SettingsRow
+                icon={<ArrowUpToLine size={20} />}
+                title={t("Keep the answer's start in view")}
+                description={t('Stops scrolling when an answer you asked for reaches the top. Scroll down or press the arrow to follow it.')}
+                control={
+                    <SettingsToggle
+                        checked={enabled}
+                        onChange={() => setEnabled(!enabled)}
+                        label={t("Keep the answer's start in view")}
+                    />
+                }
+            />
+        </div>
+    );
+};
 
 const ScreenshotQuestionRow: React.FC = () => {
     const t = useT();
@@ -858,6 +952,7 @@ export const OverlaySettings: React.FC<{
                         </button>
                     )}
                 </div>
+                <OverlayTextSizeRow />
                 <Preview opacity={opacity} theme={paintedTheme} />
             </section>
 
@@ -876,6 +971,8 @@ export const OverlaySettings: React.FC<{
             {opacityControl}
 
             <AnswerLengthRow />
+
+            <AnswerStartInViewRow />
 
             <ScreenshotQuestionRow />
 

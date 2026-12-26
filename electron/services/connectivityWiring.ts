@@ -8,7 +8,7 @@
  * certificate undo is a Node call.
  */
 import { BrowserWindow, session } from 'electron';
-import { nativelyApiBase } from './nativelyApiBase';
+import { managedApiConfigured, nativelyApiBase } from './nativelyApiBase';
 import { diagnoseConnection } from './connectivityDiagnosis';
 import { createRealProbes } from './connectivityProbes';
 import { createConnectivityWatcher, settleRetry, type FailureReason } from './connectivityWatcher';
@@ -79,13 +79,14 @@ export function getAppConnectivityWatcher(): ReturnType<typeof createAppConnecti
 
 /** A failed call to Natively, from anywhere in the main process. Never throws. */
 export function reportApiFailure(reason: FailureReason, description: string | undefined): void {
+  if (!managedApiConfigured()) return;
   try { void getAppConnectivityWatcher().onFailure(reason, description).catch(() => { /* best effort */ }); } catch { /* best effort */ }
 }
 
 /** Start the connection check for any failed fetch to the Natively API. Call once, after .env is loaded. */
 export function installApiFailureHook(): void {
   try {
-    if (typeof globalThis.fetch !== 'function') return;
+    if (!managedApiConfigured() || typeof globalThis.fetch !== 'function') return;
     globalThis.fetch = wrapFetchForApiFailures(globalThis.fetch, {
       apiOrigin: new URL(nativelyApiBase()).origin,
       onFailure: reportApiFailure,

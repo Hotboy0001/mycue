@@ -20,7 +20,7 @@ type Relay = ReturnType<typeof createDesktopRelay>;
 let relay: Relay | null = null;
 
 export function desktopRelayEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  return !!env.NATIVELY_TELEMETRY_ENDPOINT || (app?.isPackaged === true);
+  return env.MYCUE_TELEMETRY === '1' && !!env.NATIVELY_TELEMETRY_ENDPOINT;
 }
 
 function usageStatisticsOn(): boolean {

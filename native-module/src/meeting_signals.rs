@@ -73,6 +73,9 @@ pub fn input_in_use() -> Option<bool> {
     imp::input_in_use()
 }
 
+#[cfg(target_os = "macos")]
+pub(crate) use imp::path_of;
+
 /// Bounds a window list (a machine with hundreds of windows gets the first 300).
 const MAX_WINDOWS: usize = 300;
 
@@ -171,7 +174,8 @@ mod imp {
             let dict: CFDictionary<CFString, CFType> =
                 unsafe { CFDictionary::wrap_under_get_rule(*item as core_foundation::dictionary::CFDictionaryRef) };
             let number = |k: &CFString| dict.find(k).and_then(|v| v.downcast::<CFNumber>()).and_then(|n| n.to_i64());
-            let string = |k: &CFString| dict.find(k).and_then(|v| v.downcast::<CFString>()).map(|s| s.to_string());
+            // Lossy: to_string() panics (and aborts the app) on a lone surrogate in a title.
+            let string = |k: &CFString| dict.find(k).and_then(|v| v.downcast::<CFString>()).map(|s| crate::cf_text::cfstring_lossy(&s));
             // Layer 0 is the normal app windows; menu bar, Dock and overlays sit above.
             if number(&k_layer).unwrap_or(0) != 0 {
                 continue;

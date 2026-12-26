@@ -157,6 +157,7 @@ export class FunnelTelemetry {
 
     public isEnabled(): boolean {
         try {
+            if (process.env.MYCUE_TELEMETRY !== '1' || !this.devEndpoint()) return false;
             if (!usageFlagEnabled(process.env.NATIVELY_FUNNEL_ENABLED)) return false;
             if (SettingsManager.getInstance().get('telemetryEnabled') === false) return false;
             return app.isPackaged || !!this.devEndpoint();
