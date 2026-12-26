@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "unit": "hallucination-filter",
+  "passed": true,
+  "matched": 56,
+  "total": 56,
+  "source_sha256": "035f81fc1093f2c0b3fa912f6cb69fe6fb625178ac2834d42511e59b8cca00d2",
+  "cases_sha256": "04a30b677b158f475043a0f1ae93ce3f2446a7c6be35573e9ca67278764c0e7f",
+  "groups": []
+}

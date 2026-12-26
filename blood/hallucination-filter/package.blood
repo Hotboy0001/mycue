@@ -1,0 +1,5 @@
+Package {
+    name: "hallucination_filter"
+    version: "0.1.0"
+    entry: "hallucination_filter.main"
+}

@@ -1,0 +1,56 @@
+{"id":"case-1","input":"{\"fn\":\"filterHallucination\",\"args\":[\"\"]}","args":[],"expected":"{\"ok\":true,\"value\":\"\",\"stdout\":\"\",\"stderr\":\"\"}","exit_code":0}
+{"id":"case-2","input":"{\"fn\":\"filterHallucination\",\"args\":[\"   \"]}","args":[],"expected":"{\"ok\":true,\"value\":\"\",\"stdout\":\"\",\"stderr\":\"\"}","exit_code":0}
+{"id":"case-3","input":"{\"fn\":\"filterHallucination\",\"args\":[\"a\"]}","args":[],"expected":"{\"ok\":true,\"value\":\"\",\"stdout\":\"\",\"stderr\":\"\"}","exit_code":0}
+{"id":"case-4","input":"{\"fn\":\"filterHallucination\",\"args\":[\".\"]}","args":[],"expected":"{\"ok\":true,\"value\":\"\",\"stdout\":\"\",\"stderr\":\"\"}","exit_code":0}
+{"id":"case-5","input":"{\"fn\":\"filterHallucination\",\"args\":[\"...\"]}","args":[],"expected":"{\"ok\":true,\"value\":\"\",\"stdout\":\"\",\"stderr\":\"\"}","exit_code":0}
+{"id":"case-6","input":"{\"fn\":\"filterHallucination\",\"args\":[\"[music]\"]}","args":[],"expected":"{\"ok\":true,\"value\":\"\",\"stdout\":\"\",\"stderr\":\"\"}","exit_code":0}
+{"id":"case-7","input":"{\"fn\":\"filterHallucination\",\"args\":[\"[Music]\"]}","args":[],"expected":"{\"ok\":true,\"value\":\"\",\"stdout\":\"\",\"stderr\":\"\"}","exit_code":0}
+{"id":"case-8","input":"{\"fn\":\"filterHallucination\",\"args\":[\"[applause]\"]}","args":[],"expected":"{\"ok\":true,\"value\":\"\",\"stdout\":\"\",\"stderr\":\"\"}","exit_code":0}
+{"id":"case-9","input":"{\"fn\":\"filterHallucination\",\"args\":[\"[inaudible]\"]}","args":[],"expected":"{\"ok\":true,\"value\":\"\",\"stdout\":\"\",\"stderr\":\"\"}","exit_code":0}
+{"id":"case-10","input":"{\"fn\":\"filterHallucination\",\"args\":[\"(music)\"]}","args":[],"expected":"{\"ok\":true,\"value\":\"\",\"stdout\":\"\",\"stderr\":\"\"}","exit_code":0}
+{"id":"case-11","input":"{\"fn\":\"filterHallucination\",\"args\":[\"(upbeat music)\"]}","args":[],"expected":"{\"ok\":true,\"value\":\"\",\"stdout\":\"\",\"stderr\":\"\"}","exit_code":0}
+{"id":"case-12","input":"{\"fn\":\"filterHallucination\",\"args\":[\"(gunshot)\"]}","args":[],"expected":"{\"ok\":true,\"value\":\"\",\"stdout\":\"\",\"stderr\":\"\"}","exit_code":0}
+{"id":"case-13","input":"{\"fn\":\"filterHallucination\",\"args\":[\"[Noise] [BLANK_AUDIO]\"]}","args":[],"expected":"{\"ok\":true,\"value\":\"\",\"stdout\":\"\",\"stderr\":\"\"}","exit_code":0}
+{"id":"case-14","input":"{\"fn\":\"filterHallucination\",\"args\":[\"  [laughter]  (cough)  \"]}","args":[],"expected":"{\"ok\":true,\"value\":\"\",\"stdout\":\"\",\"stderr\":\"\"}","exit_code":0}
+{"id":"case-15","input":"{\"fn\":\"filterHallucination\",\"args\":[\"[?\"]}","args":[],"expected":"{\"ok\":true,\"value\":\"\",\"stdout\":\"\",\"stderr\":\"\"}","exit_code":0}
+{"id":"case-16","input":"{\"fn\":\"filterHallucination\",\"args\":[\"[? [? [ [ [.........\"]}","args":[],"expected":"{\"ok\":true,\"value\":\"\",\"stdout\":\"\",\"stderr\":\"\"}","exit_code":0}
+{"id":"case-17","input":"{\"fn\":\"filterHallucination\",\"args\":[\"Thank you for watching\"]}","args":[],"expected":"{\"ok\":true,\"value\":\"\",\"stdout\":\"\",\"stderr\":\"\"}","exit_code":0}
+{"id":"case-18","input":"{\"fn\":\"filterHallucination\",\"args\":[\"Thanks for watching!\"]}","args":[],"expected":"{\"ok\":true,\"value\":\"\",\"stdout\":\"\",\"stderr\":\"\"}","exit_code":0}
+{"id":"case-19","input":"{\"fn\":\"filterHallucination\",\"args\":[\"Thank you for watching, please subscribe!\"]}","args":[],"expected":"{\"ok\":true,\"value\":\"\",\"stdout\":\"\",\"stderr\":\"\"}","exit_code":0}
+{"id":"case-20","input":"{\"fn\":\"filterHallucination\",\"args\":[\"Thanks for watching and see you next time.\"]}","args":[],"expected":"{\"ok\":true,\"value\":\"\",\"stdout\":\"\",\"stderr\":\"\"}","exit_code":0}
+{"id":"case-21","input":"{\"fn\":\"filterHallucination\",\"args\":[\"Please subscribe\"]}","args":[],"expected":"{\"ok\":true,\"value\":\"\",\"stdout\":\"\",\"stderr\":\"\"}","exit_code":0}
+{"id":"case-22","input":"{\"fn\":\"filterHallucination\",\"args\":[\"Subtitles by the Amara.org community\"]}","args":[],"expected":"{\"ok\":true,\"value\":\"\",\"stdout\":\"\",\"stderr\":\"\"}","exit_code":0}
+{"id":"case-23","input":"{\"fn\":\"filterHallucination\",\"args\":[\"you\"]}","args":[],"expected":"{\"ok\":true,\"value\":\"\",\"stdout\":\"\",\"stderr\":\"\"}","exit_code":0}
+{"id":"case-24","input":"{\"fn\":\"filterHallucination\",\"args\":[\"You.\"]}","args":[],"expected":"{\"ok\":true,\"value\":\"\",\"stdout\":\"\",\"stderr\":\"\"}","exit_code":0}
+{"id":"case-25","input":"{\"fn\":\"filterHallucination\",\"args\":[\"Bye.\"]}","args":[],"expected":"{\"ok\":true,\"value\":\"\",\"stdout\":\"\",\"stderr\":\"\"}","exit_code":0}
+{"id":"case-26","input":"{\"fn\":\"filterHallucination\",\"args\":[\"bye!\"]}","args":[],"expected":"{\"ok\":true,\"value\":\"\",\"stdout\":\"\",\"stderr\":\"\"}","exit_code":0}
+{"id":"case-27","input":"{\"fn\":\"filterHallucination\",\"args\":[\"Uh\"]}","args":[],"expected":"{\"ok\":true,\"value\":\"\",\"stdout\":\"\",\"stderr\":\"\"}","exit_code":0}
+{"id":"case-28","input":"{\"fn\":\"filterHallucination\",\"args\":[\"Oh Whoa. Oh\"]}","args":[],"expected":"{\"ok\":true,\"value\":\"\",\"stdout\":\"\",\"stderr\":\"\"}","exit_code":0}
+{"id":"case-29","input":"{\"fn\":\"filterHallucination\",\"args\":[\"hmm, umm... er!\"]}","args":[],"expected":"{\"ok\":true,\"value\":\"\",\"stdout\":\"\",\"stderr\":\"\"}","exit_code":0}
+{"id":"case-30","input":"{\"fn\":\"filterHallucination\",\"args\":[\"yeah\"]}","args":[],"expected":"{\"ok\":true,\"value\":\"yeah\",\"stdout\":\"\",\"stderr\":\"\"}","exit_code":0}
+{"id":"case-31","input":"{\"fn\":\"filterHallucination\",\"args\":[\"okay\"]}","args":[],"expected":"{\"ok\":true,\"value\":\"okay\",\"stdout\":\"\",\"stderr\":\"\"}","exit_code":0}
+{"id":"case-32","input":"{\"fn\":\"filterHallucination\",\"args\":[\"Merhaba, toplantıya başlayabiliriz.\"]}","args":[],"expected":"{\"ok\":true,\"value\":\"Merhaba, toplantıya başlayabiliriz.\",\"stdout\":\"\",\"stderr\":\"\"}","exit_code":0}
+{"id":"case-33","input":"{\"fn\":\"filterHallucination\",\"args\":[\"Teşekkürler, çatı katındaki sistem güzel çalışıyor.\"]}","args":[],"expected":"{\"ok\":true,\"value\":\"Teşekkürler, çatı katındaki sistem güzel çalışıyor.\",\"stdout\":\"\",\"stderr\":\"\"}","exit_code":0}
+{"id":"case-34","input":"{\"fn\":\"filterHallucination\",\"args\":[\"İstanbul'da güneşli bir gün.\"]}","args":[],"expected":"{\"ok\":true,\"value\":\"İstanbul'da güneşli bir gün.\",\"stdout\":\"\",\"stderr\":\"\"}","exit_code":0}
+{"id":"case-35","input":"{\"fn\":\"filterHallucination\",\"args\":[\"İ\"]}","args":[],"expected":"{\"ok\":true,\"value\":\"\",\"stdout\":\"\",\"stderr\":\"\"}","exit_code":0}
+{"id":"case-36","input":"{\"fn\":\"filterHallucination\",\"args\":[\"Ş\"]}","args":[],"expected":"{\"ok\":true,\"value\":\"\",\"stdout\":\"\",\"stderr\":\"\"}","exit_code":0}
+{"id":"case-37","input":"{\"fn\":\"filterHallucination\",\"args\":[\"日本語テスト\"]}","args":[],"expected":"{\"ok\":true,\"value\":\"日本語テスト\",\"stdout\":\"\",\"stderr\":\"\"}","exit_code":0}
+{"id":"case-38","input":"{\"fn\":\"filterHallucination\",\"args\":[\"Can you walk me through your architecture?\"]}","args":[],"expected":"{\"ok\":true,\"value\":\"Can you walk me through your architecture?\",\"stdout\":\"\",\"stderr\":\"\"}","exit_code":0}
+{"id":"case-39","input":"{\"fn\":\"filterHallucination\",\"args\":[\"  Can you explain [this] part?  \"]}","args":[],"expected":"{\"ok\":true,\"value\":\"Can you explain [this] part?\",\"stdout\":\"\",\"stderr\":\"\"}","exit_code":0}
+{"id":"case-40","input":"{\"fn\":\"filterHallucination\",\"args\":[\"(note) We should ship tomorrow.\"]}","args":[],"expected":"{\"ok\":true,\"value\":\"(note) We should ship tomorrow.\",\"stdout\":\"\",\"stderr\":\"\"}","exit_code":0}
+{"id":"case-41","input":"{\"fn\":\"filterHallucination\",\"args\":[\"uh, actually let's refactor the cache\"]}","args":[],"expected":"{\"ok\":true,\"value\":\"uh, actually let's refactor the cache\",\"stdout\":\"\",\"stderr\":\"\"}","exit_code":0}
+{"id":"case-42","input":"{\"fn\":\"filterHallucination\",\"args\":[\"42\"]}","args":[],"expected":"{\"ok\":true,\"value\":\"42\",\"stdout\":\"\",\"stderr\":\"\"}","exit_code":0}
+{"id":"case-43","input":"{\"fn\":\"filterHallucination\",\"args\":[\"!!! ??? ---\"]}","args":[],"expected":"{\"ok\":true,\"value\":\"\",\"stdout\":\"\",\"stderr\":\"\"}","exit_code":0}
+{"id":"case-44","input":"{\"fn\":\"filterHallucination\",\"args\":[\"  bye  \"]}","args":[],"expected":"{\"ok\":true,\"value\":\"\",\"stdout\":\"\",\"stderr\":\"\"}","exit_code":0}
+{"id":"case-45","input":"{\"fn\":\"filterHallucination\",\"args\":[\"  hello  \"]}","args":[],"expected":"{\"ok\":true,\"value\":\"hello\",\"stdout\":\"\",\"stderr\":\"\"}","exit_code":0}
+{"id":"case-46","input":"{\"fn\":\"filterHallucination\",\"args\":[\"a[b]c\"]}","args":[],"expected":"{\"ok\":true,\"value\":\"a[b]c\",\"stdout\":\"\",\"stderr\":\"\"}","exit_code":0}
+{"id":"case-47","input":"{\"fn\":\"filterHallucination\",\"args\":[\"[]\"]}","args":[],"expected":"{\"ok\":true,\"value\":\"\",\"stdout\":\"\",\"stderr\":\"\"}","exit_code":0}
+{"id":"case-48","input":"{\"fn\":\"filterHallucination\",\"args\":[\"()\"]}","args":[],"expected":"{\"ok\":true,\"value\":\"\",\"stdout\":\"\",\"stderr\":\"\"}","exit_code":0}
+{"id":"case-49","input":"{\"fn\":\"filterHallucination\",\"args\":[\"[nested (tag)]\"]}","args":[],"expected":"{\"ok\":true,\"value\":\"\",\"stdout\":\"\",\"stderr\":\"\"}","exit_code":0}
+{"id":"case-50","input":"{\"fn\":\"otherFn\",\"args\":[\"hi\"]}","args":[],"expected":"{\"ok\":false,\"error\":{\"type\":\"UnknownFunction\",\"message\":\"otherFn\"},\"stdout\":\"\",\"stderr\":\"\"}","exit_code":0}
+{"id":"case-51","input":"{\"fn\":\"filterHallucination\",\"args\":[123]}","args":[],"expected":"{\"ok\":false,\"error\":{\"type\":\"TypeError\",\"message\":\"text.trim is not a function\"},\"stdout\":\"\",\"stderr\":\"\"}","exit_code":0}
+{"id":"case-52","input":"{\"fn\":\"filterHallucination\",\"args\":[null]}","args":[],"expected":"{\"ok\":false,\"error\":{\"type\":\"TypeError\",\"message\":\"Cannot read properties of null (reading 'trim')\"},\"stdout\":\"\",\"stderr\":\"\"}","exit_code":0}
+{"id":"case-53","input":"{\"fn\":\"filterHallucination\",\"args\":[\"😀😀\"]}","args":[],"expected":"{\"ok\":true,\"value\":\"\",\"stdout\":\"\",\"stderr\":\"\"}","exit_code":0}
+{"id":"case-54","input":"{\"fn\":\"filterHallucination\",\"args\":[\"😀 hi\"]}","args":[],"expected":"{\"ok\":true,\"value\":\"😀 hi\",\"stdout\":\"\",\"stderr\":\"\"}","exit_code":0}
+{"id":"case-55","input":"{\"fn\":\"filterHallucination\",\"args\":[\"Привет мир\"]}","args":[],"expected":"{\"ok\":true,\"value\":\"Привет мир\",\"stdout\":\"\",\"stderr\":\"\"}","exit_code":0}
+{"id":"case-56","input":"{\"fn\":\"filterHallucination\",\"args\":[\"αβγ\"]}","args":[],"expected":"{\"ok\":true,\"value\":\"αβγ\",\"stdout\":\"\",\"stderr\":\"\"}","exit_code":0}

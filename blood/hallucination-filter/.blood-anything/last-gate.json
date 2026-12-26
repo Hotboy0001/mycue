@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "unit": "hallucination-filter",
+  "verdict": "PASS",
+  "passed": true,
+  "tool_version": "0.5.0",
+  "source_sha256": "035f81fc1093f2c0b3fa912f6cb69fe6fb625178ac2834d42511e59b8cca00d2",
+  "cases_sha256": "04a30b677b158f475043a0f1ae93ce3f2446a7c6be35573e9ca67278764c0e7f",
+  "recording_status": "ok",
+  "compiler": "blood 0.0.23 (#d1b78d0b, store vintage #ce5d0f30)",
+  "verifier_sha256": "db5ef2878c6264c40374ca731b9188b7d2c5a899f76950e8562e36c8bbd8c87d",
+  "matched": 56,
+  "total": 56,
+  "differential_seed": 49821989712429057,
+  "differential_checked": 16,
+  "differential_matched": 16,
+  "created_at": 1798314869
+}

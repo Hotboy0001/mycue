@@ -1,0 +1,290 @@
+// Blood port of electron/audio/whisper/hallucinationFilter.ts
+// Zero `unsafe`, pure core logic, explicit effects at the CLI boundary.
+// Matches JavaScript UTF-16 length semantics (`İ` and `Ş` are 1 UTF-16 unit,
+// even though they are 2 UTF-8 bytes) and Unicode `is_alphanumeric`.
+
+namespace hallucination_filter
+
+priv fn is_exact_block(s: str) -> bool {
+    match s {
+        "[music]"
+        | "[applause]"
+        | "[inaudible]"
+        | "(music)"
+        | "thank you for watching"
+        | "thanks for watching"
+        | "you"
+        | "bye"
+        | "..."
+        | "."
+        | "thank you for watching please subscribe"
+        | "thanks for watching and see you next time"
+        | "please subscribe"
+        | "subtitles by the amara org community" => true,
+        _ => false,
+    }
+}
+
+priv fn is_interjection(word: str) -> bool {
+    match word {
+        "uh"
+        | "um"
+        | "umm"
+        | "uhm"
+        | "hmm"
+        | "hm"
+        | "mm"
+        | "mhm"
+        | "ah"
+        | "oh"
+        | "eh"
+        | "er"
+        | "erm"
+        | "whoa"
+        | "huh" => true,
+        _ => false,
+    }
+}
+
+// JavaScript's `str.length` counts UTF-16 code units:
+// BMP scalar (<= 0xFFFF) = 1 unit, supplementary (> 0xFFFF) = 2 units.
+priv fn utf16_len(s: str) -> u64 {
+    let total: u64 = 0
+    for c in s.chars() {
+        if c > 65535u32 {
+            total = total + 2u64
+        } else {
+            total = total + 1u64
+        }
+    }
+    total
+}
+
+priv fn has_alnum_unicode(s: str) -> bool {
+    for c in s.chars() {
+        if std.text.is_alphanumeric(c) {
+            return true
+        }
+    }
+    false
+}
+
+priv fn push_lower_scalar(mut out: std.bytes.Bytes, c: std.text.Char) {
+    if c >= 65u32 && c <= 90u32 {
+        out.push_byte((c + 32u32).to_u8())
+    } else if c < 128u32 {
+        out.push_byte(c.to_u8())
+    } else {
+        // Encode scalar back as UTF-8 bytes directly without slicing.
+        let cp = c
+        if cp < 2048u32 {
+            out.push_byte((192u32 | (cp >> 6u32)).to_u8())
+            out.push_byte((128u32 | (cp & 63u32)).to_u8())
+        } else if cp < 65536u32 {
+            out.push_byte((224u32 | (cp >> 12u32)).to_u8())
+            out.push_byte((128u32 | ((cp >> 6u32) & 63u32)).to_u8())
+            out.push_byte((128u32 | (cp & 63u32)).to_u8())
+        } else {
+            out.push_byte((240u32 | (cp >> 18u32)).to_u8())
+            out.push_byte((128u32 | ((cp >> 12u32) & 63u32)).to_u8())
+            out.push_byte((128u32 | ((cp >> 6u32) & 63u32)).to_u8())
+            out.push_byte((128u32 | (cp & 63u32)).to_u8())
+        }
+    }
+}
+
+priv fn lower_unicode_safe(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for c in s.chars() {
+        push_lower_scalar(mut out, c)
+    }
+    try { out.to_str()? } catch { _ => s.clone() }
+}
+
+// Mirrors: lower.replace(/[^\p{L}\p{N}\s]+/gu, ' ').replace(/\s+/g, ' ').trim()
+priv fn normalize_words(lower: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let pending_space = false
+    let wrote_any = false
+    for c in lower.chars() {
+        if std.text.is_whitespace(c) || !std.text.is_alphanumeric(c) {
+            if wrote_any {
+                pending_space = true
+            }
+        } else {
+            if pending_space {
+                out.push_byte(32u8)
+                pending_space = false
+            }
+            push_lower_scalar(mut out, c)
+            wrote_any = true
+        }
+    }
+    try { out.to_str()? } catch { _ => "" }
+}
+
+priv fn all_interjections(words: str) -> bool {
+    if words.is_empty() {
+        return false
+    }
+    let parts = words.split(" ")
+    for w in parts {
+        if !is_interjection(w) {
+            return false
+        }
+    }
+    true
+}
+
+// Mirrors: /^(\s*(\[[^\]]*\]|\([^)]*\)))+\s*$/
+priv fn is_only_bracket_tokens(s: str) -> bool {
+    let i: u64 = 0
+    let n = s.len()
+    let saw_token = false
+    while i < n {
+        let dec = std.text.decode_char(s, i)
+        let c = dec.c
+        let step = dec.len
+        if step == 0u64 {
+            return false
+        }
+        if std.text.is_whitespace(c) {
+            i = i + step
+        } else if c == 91u32 { // '['
+            i = i + step
+            let closed = false
+            while i < n {
+                let d2 = std.text.decode_char(s, i)
+                let s2 = d2.len
+                if s2 == 0u64 {
+                    return false
+                }
+                i = i + s2
+                if d2.c == 93u32 { // ']'
+                    closed = true
+                    break
+                }
+            }
+            if !closed {
+                return false
+            }
+            saw_token = true
+        } else if c == 40u32 { // '('
+            i = i + step
+            let closed = false
+            while i < n {
+                let d2 = std.text.decode_char(s, i)
+                let s2 = d2.len
+                if s2 == 0u64 {
+                    return false
+                }
+                i = i + s2
+                if d2.c == 41u32 { // ')'
+                    closed = true
+                    break
+                }
+            }
+            if !closed {
+                return false
+            }
+            saw_token = true
+        } else {
+            return false
+        }
+    }
+    saw_token
+}
+
+pub fn filter_hallucination(text: str) -> str {
+    let trimmed = text.trim()
+    if utf16_len(trimmed) < 2u64 {
+        return ""
+    }
+
+    let lower = lower_unicode_safe(trimmed)
+    if is_exact_block(lower) {
+        return ""
+    }
+
+    let words = normalize_words(lower)
+    if !words.is_empty() && is_exact_block(words) {
+        return ""
+    }
+    if all_interjections(words) {
+        return ""
+    }
+    if is_only_bracket_tokens(trimmed) {
+        return ""
+    }
+    if !has_alnum_unicode(trimmed) {
+        return ""
+    }
+
+    trimmed.clone()
+}
+
+pub fn port_filterHallucination(args: std.json.Value) -> std.json.Value {
+    let arg0 = args.at_view(0) ?? return response_err("TypeError", "Cannot read properties of undefined (reading 'trim')")
+    match arg0 {
+        std.json.Value.Null => response_err("TypeError", "Cannot read properties of null (reading 'trim')"),
+        std.json.Value.Str { value } => response_ok(std.json.Value.Str { value: filter_hallucination(value) }),
+        _ => response_err("TypeError", "text.trim is not a function"),
+    }
+}
+
+priv fn response_ok(value: std.json.Value) -> std.json.Value {
+    let obj = std.json.object()
+    obj.push("ok", std.json.Value.Bool { value: true })
+    obj.push("value", value)
+    obj.push("stdout", std.json.Value.Str { value: "" })
+    obj.push("stderr", std.json.Value.Str { value: "" })
+    obj.finish()
+}
+
+priv fn response_err(kind: str, message: str) -> std.json.Value {
+    let err = std.json.object()
+    err.push("type", std.json.Value.Str { value: kind.clone() })
+    err.push("message", std.json.Value.Str { value: message.clone() })
+    let obj = std.json.object()
+    obj.push("ok", std.json.Value.Bool { value: false })
+    obj.push("error", err.finish())
+    obj.push("stdout", std.json.Value.Str { value: "" })
+    obj.push("stderr", std.json.Value.Str { value: "" })
+    obj.finish()
+}
+
+pub fn handle(request: std.json.Value) -> std.json.Value {
+    let name = request.get_view("fn") ?? return response_err("BadRequest", "missing fn")
+    let fn_name = name.as_str() ?? ""
+    let args = request.get_view("args") ?? std.json.Value.Null
+    match fn_name {
+        "filterHallucination" => port_filterHallucination(args),
+        _ => response_err("UnknownFunction", fn_name),
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let input = read_stdin()?
+    let request = std.json.Value.parse(input)?
+    let response = handle(request)
+    std.sys.Stdio.write_out(response.encode())?
+    0
+}
+
+priv fn read_stdin() -> str needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let buf = std.bytes.Bytes.new()
+    while std.sys.Stdio.read_in(mut buf)? > 0 {}
+    buf.to_str()?
+}
+
+test "turkish and hallucination filters" {
+    assert filter_hallucination("[Music]") == ""
+    assert filter_hallucination("Thanks for watching!") == ""
+    assert filter_hallucination("Oh Whoa. Oh") == ""
+    assert filter_hallucination("İ") == ""
+    assert filter_hallucination("Ş") == ""
+    assert filter_hallucination("Merhaba, toplantıya başlayabiliriz.") == "Merhaba, toplantıya başlayabiliriz."
+    assert filter_hallucination("日本語テスト") == "日本語テスト"
+    assert filter_hallucination("😀 hi") == "😀 hi"
+    assert filter_hallucination("😀😀") == ""
+}

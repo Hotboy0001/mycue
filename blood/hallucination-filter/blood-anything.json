@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "unit": "hallucination-filter",
+  "package": "hallucination_filter",
+  "entry": "hallucination_filter.main",
+  "source": "src/port.blood",
+  "cases": "cases/cases.jsonl",
+  "binary": "target/hallucination_filter",
+  "effects": [
+    "Pure"
+  ],
+  "original_cmd": "node --no-warnings blood/hallucination-filter/oracle.mjs",
+  "language": "typescript",
+  "original_file": "electron/audio/whisper/hallucinationFilter.ts",
+  "function": "filterHallucination",
+  "protocol": "json-function",
+  "arity": 1
+}

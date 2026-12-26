@@ -1,0 +1,56 @@
+{"name":"empty","input":"{\"fn\":\"filterHallucination\",\"args\":[\"\"]}"}
+{"name":"spaces","input":"{\"fn\":\"filterHallucination\",\"args\":[\"   \"]}"}
+{"name":"single_ascii","input":"{\"fn\":\"filterHallucination\",\"args\":[\"a\"]}"}
+{"name":"dot","input":"{\"fn\":\"filterHallucination\",\"args\":[\".\"]}"}
+{"name":"ellipsis","input":"{\"fn\":\"filterHallucination\",\"args\":[\"...\"]}"}
+{"name":"music_bracket","input":"{\"fn\":\"filterHallucination\",\"args\":[\"[music]\"]}"}
+{"name":"music_cap","input":"{\"fn\":\"filterHallucination\",\"args\":[\"[Music]\"]}"}
+{"name":"applause","input":"{\"fn\":\"filterHallucination\",\"args\":[\"[applause]\"]}"}
+{"name":"inaudible","input":"{\"fn\":\"filterHallucination\",\"args\":[\"[inaudible]\"]}"}
+{"name":"music_paren","input":"{\"fn\":\"filterHallucination\",\"args\":[\"(music)\"]}"}
+{"name":"upbeat_music","input":"{\"fn\":\"filterHallucination\",\"args\":[\"(upbeat music)\"]}"}
+{"name":"gunshot","input":"{\"fn\":\"filterHallucination\",\"args\":[\"(gunshot)\"]}"}
+{"name":"noise_blank","input":"{\"fn\":\"filterHallucination\",\"args\":[\"[Noise] [BLANK_AUDIO]\"]}"}
+{"name":"multi_tags","input":"{\"fn\":\"filterHallucination\",\"args\":[\"  [laughter]  (cough)  \"]}"}
+{"name":"broken_tag","input":"{\"fn\":\"filterHallucination\",\"args\":[\"[?\"]}"}
+{"name":"noise_punct","input":"{\"fn\":\"filterHallucination\",\"args\":[\"[? [? [ [ [.........\"]}"}
+{"name":"outro_1","input":"{\"fn\":\"filterHallucination\",\"args\":[\"Thank you for watching\"]}"}
+{"name":"outro_2","input":"{\"fn\":\"filterHallucination\",\"args\":[\"Thanks for watching!\"]}"}
+{"name":"outro_3","input":"{\"fn\":\"filterHallucination\",\"args\":[\"Thank you for watching, please subscribe!\"]}"}
+{"name":"outro_4","input":"{\"fn\":\"filterHallucination\",\"args\":[\"Thanks for watching and see you next time.\"]}"}
+{"name":"please_sub","input":"{\"fn\":\"filterHallucination\",\"args\":[\"Please subscribe\"]}"}
+{"name":"amara","input":"{\"fn\":\"filterHallucination\",\"args\":[\"Subtitles by the Amara.org community\"]}"}
+{"name":"exact_you","input":"{\"fn\":\"filterHallucination\",\"args\":[\"you\"]}"}
+{"name":"you_dot","input":"{\"fn\":\"filterHallucination\",\"args\":[\"You.\"]}"}
+{"name":"bye_dot","input":"{\"fn\":\"filterHallucination\",\"args\":[\"Bye.\"]}"}
+{"name":"bye_excl","input":"{\"fn\":\"filterHallucination\",\"args\":[\"bye!\"]}"}
+{"name":"interj_uh","input":"{\"fn\":\"filterHallucination\",\"args\":[\"Uh\"]}"}
+{"name":"interj_whoa","input":"{\"fn\":\"filterHallucination\",\"args\":[\"Oh Whoa. Oh\"]}"}
+{"name":"interj_multi","input":"{\"fn\":\"filterHallucination\",\"args\":[\"hmm, umm... er!\"]}"}
+{"name":"real_yeah","input":"{\"fn\":\"filterHallucination\",\"args\":[\"yeah\"]}"}
+{"name":"real_okay","input":"{\"fn\":\"filterHallucination\",\"args\":[\"okay\"]}"}
+{"name":"tr_meeting","input":"{\"fn\":\"filterHallucination\",\"args\":[\"Merhaba, toplantıya başlayabiliriz.\"]}"}
+{"name":"tr_chars","input":"{\"fn\":\"filterHallucination\",\"args\":[\"Teşekkürler, çatı katındaki sistem güzel çalışıyor.\"]}"}
+{"name":"tr_dotted_i","input":"{\"fn\":\"filterHallucination\",\"args\":[\"İstanbul'da güneşli bir gün.\"]}"}
+{"name":"tr_single_I","input":"{\"fn\":\"filterHallucination\",\"args\":[\"İ\"]}"}
+{"name":"tr_single_S","input":"{\"fn\":\"filterHallucination\",\"args\":[\"Ş\"]}"}
+{"name":"cjk","input":"{\"fn\":\"filterHallucination\",\"args\":[\"日本語テスト\"]}"}
+{"name":"en_question","input":"{\"fn\":\"filterHallucination\",\"args\":[\"Can you walk me through your architecture?\"]}"}
+{"name":"en_with_bracket","input":"{\"fn\":\"filterHallucination\",\"args\":[\"  Can you explain [this] part?  \"]}"}
+{"name":"en_with_paren","input":"{\"fn\":\"filterHallucination\",\"args\":[\"(note) We should ship tomorrow.\"]}"}
+{"name":"en_with_uh","input":"{\"fn\":\"filterHallucination\",\"args\":[\"uh, actually let's refactor the cache\"]}"}
+{"name":"digits","input":"{\"fn\":\"filterHallucination\",\"args\":[\"42\"]}"}
+{"name":"punct_only","input":"{\"fn\":\"filterHallucination\",\"args\":[\"!!! ??? ---\"]}"}
+{"name":"bye_padded","input":"{\"fn\":\"filterHallucination\",\"args\":[\"  bye  \"]}"}
+{"name":"hello_padded","input":"{\"fn\":\"filterHallucination\",\"args\":[\"  hello  \"]}"}
+{"name":"mixed_brackets","input":"{\"fn\":\"filterHallucination\",\"args\":[\"a[b]c\"]}"}
+{"name":"empty_bracket","input":"{\"fn\":\"filterHallucination\",\"args\":[\"[]\"]}"}
+{"name":"empty_paren","input":"{\"fn\":\"filterHallucination\",\"args\":[\"()\"]}"}
+{"name":"nested_tag","input":"{\"fn\":\"filterHallucination\",\"args\":[\"[nested (tag)]\"]}"}
+{"name":"wrong_fn","input":"{\"fn\":\"otherFn\",\"args\":[\"hi\"]}"}
+{"name":"non_string","input":"{\"fn\":\"filterHallucination\",\"args\":[123]}"}
+{"name":"null_arg","input":"{\"fn\":\"filterHallucination\",\"args\":[null]}"}
+{"name":"emoji_only","input":"{\"fn\":\"filterHallucination\",\"args\":[\"😀😀\"]}"}
+{"name":"emoji_and_word","input":"{\"fn\":\"filterHallucination\",\"args\":[\"😀 hi\"]}"}
+{"name":"cyrillic","input":"{\"fn\":\"filterHallucination\",\"args\":[\"Привет мир\"]}"}
+{"name":"greek_uh","input":"{\"fn\":\"filterHallucination\",\"args\":[\"αβγ\"]}"}

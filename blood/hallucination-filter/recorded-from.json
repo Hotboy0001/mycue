@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "unit": "hallucination-filter",
+  "original_cmd": "node --no-warnings blood/hallucination-filter/oracle.mjs",
+  "recorded_at": 1798314769,
+  "tool_version": "0.5.0",
+  "cases_sha256": "04a30b677b158f475043a0f1ae93ce3f2446a7c6be35573e9ca67278764c0e7f",
+  "cases_count": 56,
+  "source_files": 8003,
+  "source_sha256": "1b9afcc322087993dcc9c968fdb186a0ea9fdd089643eae39f95c983ab6f1119"
+}

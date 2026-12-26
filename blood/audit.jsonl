@@ -1,0 +1,4 @@
+{"ts":1798314716,"action":"bridge","unit":"hallucination-filter","status":"ok","detail":"scaffolded package hallucination_filter (json-function)"}
+{"ts":1798314769,"action":"record","unit":"hallucination-filter","status":"ok","detail":"56 cases (0 edge) sha256 04a30b677b15"}
+{"ts":1798314837,"action":"diff","unit":"hallucination-filter","status":"pass","detail":"56/56 cases matched"}
+{"ts":1798314837,"action":"canary","unit":"hallucination-filter","status":"pass","detail":"56/56 real accepted, 56/56 altered output rejected, 56/56 altered exit rejected"}
