@@ -222,3 +222,55 @@ pub unsafe extern "C" fn mycue_audio_read_pcm_i16(buf: *mut i16, max_samples: us
     }))
     .unwrap_or(-1)
 }
+
+/// Writes the current global screen cursor position in top-left display coordinates
+/// (logical points on macOS, physical pixels on Windows) into `out_x` / `out_y`.
+/// Returns 0 on success, -1 on error / invalid pointer / unsupported platform.
+///
+/// # Safety
+/// Caller must ensure `out_x` and `out_y` each point to a writable `f64`.
+#[no_mangle]
+pub unsafe extern "C" fn mycue_cursor_pos(out_x: *mut f64, out_y: *mut f64) -> i32 {
+    if out_x.is_null() || out_y.is_null() {
+        return -1;
+    }
+    catch_unwind(AssertUnwindSafe(|| {
+        #[cfg(target_os = "macos")]
+        {
+            use core_foundation::base::{CFRelease, CFTypeRef};
+            use core_graphics::event::CGEvent;
+            extern "C" {
+                fn CGEventCreate(source: *const std::ffi::c_void) -> *mut std::ffi::c_void;
+                fn CGEventGetLocation(event: *const std::ffi::c_void) -> core_graphics::geometry::CGPoint;
+            }
+            let _ = std::marker::PhantomData::<CGEvent>;
+            let ev = CGEventCreate(std::ptr::null());
+            if ev.is_null() {
+                return -1;
+            }
+            let pt = CGEventGetLocation(ev);
+            CFRelease(ev as CFTypeRef);
+            *out_x = pt.x;
+            *out_y = pt.y;
+            0
+        }
+        #[cfg(target_os = "windows")]
+        {
+            use windows::Win32::Foundation::POINT;
+            use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+            let mut pt = POINT { x: 0, y: 0 };
+            if GetCursorPos(&mut pt).is_ok() {
+                *out_x = pt.x as f64;
+                *out_y = pt.y as f64;
+                0
+            } else {
+                -1
+            }
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        {
+            -1
+        }
+    }))
+    .unwrap_or(-1)
+}

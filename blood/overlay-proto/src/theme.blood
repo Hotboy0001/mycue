@@ -1,0 +1,335 @@
+// MyCue Obsidian Glass design tokens & reusable UI components for Blood `ui`.
+//
+// Keeps styling cohesive across the floating overlay today and the upcoming
+// MVP views (Launcher, Settings, Notes) in Faz 5.
+
+namespace mycue_overlay
+
+// ── Color tokens (sRGB → linear stored by ui.Color.srgb) ────────────────────
+
+pub fn c_root_top() -> ui.Color { ui.Color.srgb(15u8, 18u8, 24u8, 0.94) }
+pub fn c_root_bot() -> ui.Color { ui.Color.srgb(10u8, 12u8, 16u8, 0.92) }
+pub fn c_card_bg() -> ui.Color { ui.Color.srgb(18u8, 21u8, 29u8, 0.88) }
+pub fn c_surface() -> ui.Color { ui.Color.srgb(26u8, 30u8, 41u8, 1.0) }
+pub fn c_surface_hover() -> ui.Color { ui.Color.srgb(35u8, 41u8, 55u8, 1.0) }
+pub fn c_surface_press() -> ui.Color { ui.Color.srgb(44u8, 51u8, 68u8, 1.0) }
+pub fn c_ghost_hover() -> ui.Color { ui.Color.srgb(255u8, 255u8, 255u8, 0.08) }
+pub fn c_ghost_press() -> ui.Color { ui.Color.srgb(255u8, 255u8, 255u8, 0.14) }
+
+pub fn c_border() -> ui.Color { ui.Color.srgb(255u8, 255u8, 255u8, 0.10) }
+pub fn c_border_card() -> ui.Color { ui.Color.srgb(255u8, 255u8, 255u8, 0.075) }
+pub fn c_hairline() -> ui.Color { ui.Color.srgb(255u8, 255u8, 255u8, 0.065) }
+
+pub fn c_text_primary() -> ui.Color { ui.Color.srgb(244u8, 246u8, 251u8, 1.0) }
+pub fn c_text_body() -> ui.Color { ui.Color.srgb(198u8, 206u8, 221u8, 1.0) }
+pub fn c_text_muted() -> ui.Color { ui.Color.srgb(122u8, 134u8, 154u8, 1.0) }
+pub fn c_text_dim() -> ui.Color { ui.Color.srgb(88u8, 99u8, 118u8, 1.0) }
+
+pub fn c_indigo() -> ui.Color { ui.Color.srgb(88u8, 94u8, 242u8, 1.0) }
+pub fn c_indigo_hover() -> ui.Color { ui.Color.srgb(104u8, 110u8, 248u8, 1.0) }
+pub fn c_indigo_press() -> ui.Color { ui.Color.srgb(72u8, 76u8, 220u8, 1.0) }
+pub fn c_indigo_soft() -> ui.Color { ui.Color.srgb(27u8, 30u8, 60u8, 1.0) }
+pub fn c_indigo_border() -> ui.Color { ui.Color.srgb(129u8, 140u8, 248u8, 0.34) }
+
+pub fn c_emerald() -> ui.Color { ui.Color.srgb(52u8, 211u8, 153u8, 1.0) }
+pub fn c_emerald_soft() -> ui.Color { ui.Color.srgb(14u8, 38u8, 32u8, 1.0) }
+pub fn c_emerald_hover() -> ui.Color { ui.Color.srgb(20u8, 52u8, 43u8, 1.0) }
+pub fn c_emerald_border() -> ui.Color { ui.Color.srgb(52u8, 211u8, 153u8, 0.32) }
+
+pub fn c_amber() -> ui.Color { ui.Color.srgb(251u8, 191u8, 36u8, 1.0) }
+pub fn c_amber_soft() -> ui.Color { ui.Color.srgb(42u8, 31u8, 14u8, 1.0) }
+pub fn c_amber_hover() -> ui.Color { ui.Color.srgb(56u8, 41u8, 18u8, 1.0) }
+pub fn c_amber_border() -> ui.Color { ui.Color.srgb(251u8, 191u8, 36u8, 0.34) }
+
+pub fn c_coral() -> ui.Color { ui.Color.srgb(248u8, 113u8, 113u8, 1.0) }
+pub fn c_coral_soft() -> ui.Color { ui.Color.srgb(46u8, 20u8, 24u8, 1.0) }
+pub fn c_coral_hover() -> ui.Color { ui.Color.srgb(64u8, 26u8, 32u8, 1.0) }
+pub fn c_coral_border() -> ui.Color { ui.Color.srgb(248u8, 113u8, 113u8, 0.34) }
+
+pub fn c_meter_off() -> ui.Color { ui.Color.srgb(39u8, 46u8, 60u8, 1.0) }
+
+// ── Reusable visual primitives ──────────────────────────────────────────────
+
+pub fn status_dot<Msg>(mut v: ui.View<Msg>, key: str, size: f32, color: ui.Color) {
+    let st = v.style(ui.Style {
+        bg: .Some(color),
+        corners: .Circle,
+    })
+    v.rect(key, ui.Box {
+        w: .Fixed { pt: size },
+        h: .Fixed { pt: size },
+        style: st,
+    })
+}
+
+pub fn stop_square<Msg>(mut v: ui.View<Msg>, key: str, size: f32, color: ui.Color) {
+    let st = v.style(ui.Style {
+        bg: .Some(color),
+        corners: .Rounded,
+        radius: 1.5,
+    })
+    v.rect(key, ui.Box {
+        w: .Fixed { pt: size },
+        h: .Fixed { pt: size },
+        style: st,
+    })
+}
+
+pub fn brand_mark<Msg>(mut v: ui.View<Msg>, key: str) {
+    let st = v.style(ui.Style {
+        gradient: .Some(ui.Gradient {
+            from: ui.Color.srgb(112u8, 108u8, 248u8, 1.0),
+            to: ui.Color.srgb(56u8, 189u8, 248u8, 1.0),
+            vertical: true,
+            rim_alpha: 0.25,
+        }),
+        corners: .Squircle,
+        radius: 5.0,
+    })
+    let inner_st = v.style(ui.Style {
+        bg: .Some(c_root_bot()),
+        corners: .Circle,
+    })
+    v.row(key, ui.Box {
+        w: .Fixed { pt: 16.0 },
+        h: .Fixed { pt: 16.0 },
+        align: .Center,
+        justify: .Center,
+        style: st,
+    }) { mut v =>
+        v.rect("core", ui.Box {
+            w: .Fixed { pt: 5.0 },
+            h: .Fixed { pt: 5.0 },
+            style: inner_st,
+        })
+    }
+}
+
+pub fn hairline_h<Msg>(mut v: ui.View<Msg>, key: str) {
+    let st = v.style(ui.Style {
+        bg: .Some(c_hairline()),
+    })
+    v.rect(key, ui.Box {
+        w: .Fill,
+        h: .Fixed { pt: 1.0 },
+        style: st,
+    })
+}
+
+pub fn hairline_v<Msg>(mut v: ui.View<Msg>, key: str, h: f32) {
+    let st = v.style(ui.Style {
+        bg: .Some(c_border()),
+    })
+    v.rect(key, ui.Box {
+        w: .Fixed { pt: 1.0 },
+        h: .Fixed { pt: h },
+        style: st,
+    })
+}
+
+/// Vertically centered interactive capsule button (`row` + `on_click` avoids
+/// `button_box` top-aligned text inside fixed-height pills).
+pub fn pill_btn<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    bg: ui.Color,
+    hover_bg: ui.Color,
+    pressed_bg: ui.Color,
+    fg: ui.Color,
+    border: ui.Color,
+    border_w: f32,
+    pad_x: f32,
+    h: f32,
+    pref: ui.MotionPref,
+    move msg: Msg,
+) {
+    let id = v.scope_id().child(key)
+    let st = v.style(interactive_style(
+        ui.Style {
+            bg: .Some(bg),
+            hover_bg: .Some(hover_bg),
+            pressed_bg: .Some(pressed_bg),
+            border: .Some(border),
+            border_w,
+            corners: .Capsule,
+            pad: ui.Insets.xy(pad_x, 0.0),
+            focus_for: id,
+        },
+        M_PRESS,
+        pref,
+    ))
+    let lbl_st = v.style(ui.Style {
+        font: ui.Font.sized(11.5, ui.FACE_MEDIUM),
+        color: .Some(fg),
+    })
+    v.row(key, ui.Box {
+        w: .Hug,
+        h: .Fixed { pt: h },
+        align: .Center,
+        justify: .Center,
+        style: st,
+    }) { mut v =>
+        v.text("lbl", label, lbl_st)
+        v.on_click(move msg)
+    }
+}
+
+pub fn icon_btn<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    glyph: str,
+    fg: ui.Color,
+    size: f32,
+    font_pt: f32,
+    pref: ui.MotionPref,
+    move msg: Msg,
+) {
+    let id = v.scope_id().child(key)
+    let st = v.style(interactive_style(
+        ui.Style {
+            bg: .Some(ui.Color.clear()),
+            hover_bg: .Some(c_ghost_hover()),
+            pressed_bg: .Some(c_ghost_press()),
+            corners: .Circle,
+            focus_for: id,
+        },
+        M_PRESS,
+        pref,
+    ))
+    let lbl_st = v.style(ui.Style {
+        font: ui.Font.sized(font_pt, ui.FACE_MEDIUM),
+        color: .Some(fg),
+    })
+    v.row(key, ui.Box {
+        w: .Fixed { pt: size },
+        h: .Fixed { pt: size },
+        align: .Center,
+        justify: .Center,
+        style: st,
+    }) { mut v =>
+        v.text("g", glyph, lbl_st)
+        v.on_click(move msg)
+    }
+}
+
+pub fn chip_badge<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    bg: ui.Color,
+    fg: ui.Color,
+    border: ui.Color,
+    dot_opt: Option<ui.Color>,
+) {
+    let st = v.style(ui.Style {
+        bg: .Some(bg),
+        border: .Some(border),
+        border_w: 1.0,
+        corners: .Capsule,
+        pad: ui.Insets.xy(7.0, 2.5),
+    })
+    let txt_st = v.style(ui.Style {
+        font: ui.Font.sized(10.0, ui.FACE_TABULAR_MONO),
+        color: .Some(fg),
+    })
+    v.row(key, ui.Box { w: .Hug, h: .Hug, gap: 4.5, align: .Center, style: st }) { mut v =>
+        if dot_opt is .Some(dc) {
+            status_dot(mut v, "d", 5.0, dc)
+        }
+        v.text("lbl", label, txt_st)
+    }
+}
+
+priv fn bar_color(idx: i32, active: bool) -> ui.Color {
+    if !active {
+        c_meter_off()
+    } else if idx >= 6i32 {
+        c_amber()
+    } else if idx >= 4i32 {
+        c_emerald()
+    } else {
+        c_indigo()
+    }
+}
+
+priv fn bar_height(idx: i32) -> f32 {
+    match idx {
+        0i32 => 5.0,
+        1i32 => 7.0,
+        2i32 => 10.0,
+        3i32 => 12.0,
+        4i32 => 14.0,
+        5i32 => 11.0,
+        6i32 => 8.0,
+        _ => 12.0,
+    }
+}
+
+priv fn bar_threshold(idx: i32) -> i32 {
+    match idx {
+        0i32 => 180i32,
+        1i32 => 650i32,
+        2i32 => 1500i32,
+        3i32 => 3000i32,
+        4i32 => 5500i32,
+        5i32 => 9000i32,
+        6i32 => 14000i32,
+        _ => 20000i32,
+    }
+}
+
+/// Real graphical 8-bar audio level meter built with rounded capsule `rect`s
+/// driven by `M_METER` interruptible springs (fast attack, gentle decay) and
+/// sRGB-blended intensity colors.
+pub fn level_meter<Msg>(mut v: ui.View<Msg>, key: str, listening: bool, peak: i32, pref: ui.MotionPref) {
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 14.0 }, gap: 2.5, align: .Center }) { mut v =>
+        let i = 0i32
+        while i < 8i32 {
+            let active = listening && peak >= bar_threshold(i)
+            let max_h = bar_height(i)
+            let target_h = if active { max_h } else { if max_h * 0.42 < 4.0 { 4.0 } else { max_h * 0.42 } }
+            let cur_h = meter_bar_spring(mut v, i, target_h, pref)
+            let clamped_h = if cur_h < 3.5 { 3.5 } else if cur_h > 14.0 { 14.0 } else { cur_h }
+            let span = max_h - 4.0
+            let blend = if !listening {
+                0.0
+            } else if span > 0.5 {
+                let raw = (clamped_h - 4.0) / span
+                if raw < 0.0 { 0.0 } else if raw > 1.0 { 1.0 } else { raw }
+            } else {
+                if active { 1.0 } else { 0.0 }
+            }
+            let bar_c = ui.Color.mix_srgb(c_meter_off(), bar_color(i, true), if active { 1.0 } else { blend * 0.65 })
+            let st = v.style(ui.Style {
+                bg: .Some(bar_c),
+                corners: .Capsule,
+            })
+            v.rect("b${i}", ui.Box {
+                w: .Fixed { pt: 3.0 },
+                h: .Fixed { pt: clamped_h },
+                style: st,
+            })
+            i = i + 1i32
+        }
+    }
+}
+
+/// UTF-8 safe truncation for long microphone device names in the footer.
+pub fn short_label(s: str, max_chars: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    let pos = 0u64
+    let count = 0u64
+    let len = s.len()
+    while pos < len && count < max_chars {
+        let dec = std.text.decode_char(s, pos)
+        if dec.len == 0u64 { break }
+        std.bytes.Bytes.push_str_range(mut out, s, pos, dec.len)
+        pos = pos + dec.len
+        count = count + 1u64
+    }
+    if pos < len {
+        std.bytes.Bytes.push_str(mut out, "…")
+    }
+    std.bytes.Bytes.into_str_lossy(move out)
+}

@@ -1,0 +1,197 @@
+// MyCue Motion System (`emil-design-eng` principles on Blood `ui.motion`).
+//
+// Core rules encoded as typed constants and pure helpers:
+//   1. Frequency gate: keyboard-triggered actions never animate (`M_KEYBOARD`).
+//   2. Speed ceiling: all UI transitions stay <= 300 ms (`duration <= 0.30`).
+//   3. Asymmetric enter/exit: exits settle faster than entrances.
+//   4. Physics first: zero-bounce damped springs (`bounce: 0.0`) preserve
+//      velocity when interrupted mid-flight instead of restarting from zero.
+//   5. Never `scale(0)`: entrances start at `>= 0.95` paired with opacity.
+//   6. MotionPref respect: `Reduced` strips spatial displacement while keeping
+//      opacity fades; `Instant` snaps everything.
+
+namespace mycue_overlay
+
+// ── Motion tokens (asymmetric enter / exit damped springs) ──────────────────
+
+/// Tactile button hover/press feedback (140 ms in, 100 ms out, zero bounce).
+pub const M_PRESS: ui.motion.Token = ui.motion.Token {
+    enter: ui.motion.Spring { duration: 0.14, bounce: 0.0 },
+    exit: ui.motion.Spring { duration: 0.10, bounce: 0.0 },
+}
+
+/// Pill, toggle, and badge state swaps (200 ms in, 150 ms out, zero bounce).
+pub const M_STATE: ui.motion.Token = ui.motion.Token {
+    enter: ui.motion.Spring { duration: 0.20, bounce: 0.0 },
+    exit: ui.motion.Spring { duration: 0.15, bounce: 0.0 },
+}
+
+/// Live audio VU meter bar physics (fast 110 ms attack, gentle 180 ms release).
+pub const M_METER: ui.motion.Token = ui.motion.Token {
+    enter: ui.motion.Spring { duration: 0.11, bounce: 0.0 },
+    exit: ui.motion.Spring { duration: 0.18, bounce: 0.0 },
+}
+
+/// New detected question / cue arrival (220 ms in, 160 ms out, zero bounce).
+pub const M_CUE: ui.motion.Token = ui.motion.Token {
+    enter: ui.motion.Spring { duration: 0.22, bounce: 0.0 },
+    exit: ui.motion.Spring { duration: 0.16, bounce: 0.0 },
+}
+
+/// Small popovers, tooltips, and menus (Faz 5 ready; 180 ms in, 130 ms out).
+pub const M_POPOVER: ui.motion.Token = ui.motion.Token {
+    enter: ui.motion.Spring { duration: 0.18, bounce: 0.0 },
+    exit: ui.motion.Spring { duration: 0.13, bounce: 0.0 },
+}
+
+/// Sheets, Settings, and Notes dialogs (Faz 5 ready; 280 ms in, 210 ms out).
+pub const M_MODAL: ui.motion.Token = ui.motion.Token {
+    enter: ui.motion.Spring { duration: 0.28, bounce: 0.0 },
+    exit: ui.motion.Spring { duration: 0.21, bounce: 0.0 },
+}
+
+/// High-frequency / keyboard-initiated actions (e.g. global overlay toggle).
+pub const M_KEYBOARD: ui.Transition = ui.Transition.Snap
+
+/// Subtle spatial shift (points) for cue arrival under `MotionPref.Full`.
+pub const CUE_ENTER_DY: f32 = 4.0
+
+/// Minimum scale floor for entrances (never animate from `scale(0)`).
+pub const ENTER_SCALE_FLOOR: f32 = 0.95
+
+/// Subtle press scale target (within `0.95..=0.98`).
+pub const PRESS_SCALE: f32 = 0.97
+
+// ── MotionPref-aware helpers ────────────────────────────────────────────────
+
+pub fn resolve_transition(token: ui.motion.Token, pref: ui.MotionPref) -> ui.Transition {
+    match pref {
+        ui.MotionPref.Instant => ui.Transition.Snap,
+        _ => ui.Transition.Curve(token.enter),
+    }
+}
+
+pub fn interactive_style(base: ui.Style, token: ui.motion.Token, pref: ui.MotionPref) -> ui.Style {
+    match pref {
+        ui.MotionPref.Instant => ui.Style {
+            animate: false,
+            transition: ui.Transition.Snap,
+            ..base
+        },
+        _ => ui.Style {
+            animate: true,
+            transition: ui.Transition.Curve(token.enter),
+            ..base
+        },
+    }
+}
+
+/// Applies subtle entrance fade + vertical lift for dynamic cue content.
+/// Under `Reduced`, keeps opacity fade and strips spatial `enter_dy` movement.
+/// Under `Instant`, snaps immediately with no fade or movement.
+pub fn cue_transition_style(base: ui.Style, pref: ui.MotionPref) -> ui.Style {
+    match pref {
+        ui.MotionPref.Full => ui.Style {
+            animate: true,
+            fade_enter: true,
+            fade_exit: true,
+            enter_dy: CUE_ENTER_DY,
+            transition: ui.Transition.Curve(M_CUE.enter),
+            ..base
+        },
+        ui.MotionPref.Reduced => ui.Style {
+            animate: true,
+            fade_enter: true,
+            fade_exit: true,
+            enter_dy: 0.0,
+            transition: ui.Transition.Curve(M_CUE.exit),
+            ..base
+        },
+        ui.MotionPref.Instant => ui.Style {
+            animate: false,
+            fade_enter: false,
+            fade_exit: false,
+            enter_dy: 0.0,
+            transition: ui.Transition.Snap,
+            ..base
+        },
+    }
+}
+
+/// Maps normalized progress `0..=1` onto `[ENTER_SCALE_FLOOR, 1.0]`.
+pub fn reveal_scale(progress: f32) -> f32 {
+    let t = if progress < 0.0 { 0.0 } else if progress > 1.0 { 1.0 } else { progress }
+    ENTER_SCALE_FLOOR + (1.0 - ENTER_SCALE_FLOOR) * t
+}
+
+/// Non-uniform stagger offset (ms) for small list/group entrances (`30..80 ms` cap).
+pub fn stagger_ms(index: u64) -> i64 {
+    match index {
+        0u64 => 0,
+        1u64 => 40,
+        2u64 => 75,
+        3u64 => 105,
+        _ => 130,
+    }
+}
+
+/// Press scale that collapses to `1.0` when motion is reduced or instant.
+pub fn press_scale(pressed: bool, pref: ui.MotionPref) -> f32 {
+    if !pressed {
+        return 1.0
+    }
+    match pref {
+        ui.MotionPref.Full => PRESS_SCALE,
+        _ => 1.0,
+    }
+}
+
+/// Drives a smooth interruptible spring for an audio meter bar height.
+pub fn meter_bar_spring<Msg>(mut v: ui.View<Msg>, idx: i32, target_h: f32, pref: ui.MotionPref) -> f32 {
+    match pref {
+        ui.MotionPref.Instant => target_h,
+        _ => v.spring("vu_${idx}", target_h, M_METER),
+    }
+}
+
+// ── Motion contract tests ───────────────────────────────────────────────────
+
+priv fn token_valid(t: ui.motion.Token) -> bool {
+    t.enter.duration > 0.0
+        && t.enter.duration <= 0.30
+        && t.exit.duration > 0.0
+        && t.exit.duration <= t.enter.duration
+        && t.enter.bounce == 0.0
+        && t.exit.bounce == 0.0
+}
+
+test "motion tokens obey emil-design-eng timing and physics invariants" {
+    assert token_valid(M_PRESS)
+    assert token_valid(M_STATE)
+    assert token_valid(M_CUE)
+    assert token_valid(M_POPOVER)
+    assert token_valid(M_MODAL)
+    // Audio meter intentionally has fast attack (110ms) and slower decay (180ms).
+    assert M_METER.enter.duration < M_METER.exit.duration
+    assert M_METER.enter.bounce == 0.0 && M_METER.exit.bounce == 0.0
+    // Keyboard actions never animate.
+    assert M_KEYBOARD == ui.Transition.Snap
+    // Never scale from 0.
+    assert reveal_scale(0.0) == ENTER_SCALE_FLOOR
+    assert reveal_scale(1.0) == 1.0
+    assert ENTER_SCALE_FLOOR >= 0.95
+    // Reduced motion removes spatial movement while keeping opacity fades.
+    let full = cue_transition_style(ui.Style.plain(), ui.MotionPref.Full)
+    let reduced = cue_transition_style(ui.Style.plain(), ui.MotionPref.Reduced)
+    let instant = cue_transition_style(ui.Style.plain(), ui.MotionPref.Instant)
+    assert full.fade_enter && full.enter_dy > 0.0
+    assert reduced.fade_enter && reduced.enter_dy == 0.0
+    assert !instant.fade_enter && instant.transition == ui.Transition.Snap
+    // Non-uniform stagger starts at 0 and stays brisk.
+    assert stagger_ms(0u64) == 0
+    assert stagger_ms(1u64) - stagger_ms(0u64) == 40
+    assert stagger_ms(2u64) - stagger_ms(1u64) == 35
+    // Press feedback collapses under Reduced/Instant.
+    assert press_scale(true, ui.MotionPref.Full) == 0.97
+    assert press_scale(true, ui.MotionPref.Reduced) == 1.0
+}

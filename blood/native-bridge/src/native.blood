@@ -16,6 +16,7 @@ pub shareable extern service MyCueNative {
     fn audio_stop_mic() -> i32 = "mycue_audio_stop_mic";
     fn audio_mic_sample_rate() -> u32 = "mycue_audio_mic_sample_rate";
     fn audio_read_pcm_i16_raw(@ptr mut buf: [i16], max_samples: std.ffi.CSize) -> i32 = "mycue_audio_read_pcm_i16";
+    fn cursor_pos_raw(@ptr mut out_x: [f64], @ptr mut out_y: [f64]) -> i32 = "mycue_cursor_pos";
 }
 
 pub fn abi_version() -> u32 needs { MyCueNative } {
@@ -87,6 +88,22 @@ pub fn poll_mic_peak(max_samples: u64) -> (i32, i32) needs { MyCueNative } {
     (n, peak)
 }
 
+/// Returns the current global screen cursor position `(x, y)` in top-left display coordinates
+/// (logical points on macOS, physical pixels on Windows), or `.None` when unavailable.
+pub fn cursor_pos() -> Option<(f64, f64)> needs { MyCueNative } {
+    let bx: buf<f64> = std.buf.filled<f64>(1u64, 0.0)
+    let by: buf<f64> = std.buf.filled<f64>(1u64, 0.0)
+    let rc = MyCueNative.cursor_pos_raw(
+        mut std.buf.slice_mut<f64>(mut bx, 0u64, 1u64),
+        mut std.buf.slice_mut<f64>(mut by, 0u64, 1u64),
+    )
+    if rc == 0i32 {
+        .Some((std.buf.get<f64>(bx, 0u64), std.buf.get<f64>(by, 0u64)))
+    } else {
+        .None
+    }
+}
+
 test "native bridge abi and device enumeration" {
     provide { MyCueNative } {
         assert abi_version() == 1u32
@@ -97,5 +114,6 @@ test "native bridge abi and device enumeration" {
         let _mirrored = is_display_mirrored()
         let _name = default_mic_name()
         assert mic_sample_rate() == 0u32
+        assert cursor_pos() is .Some(_)
     }
 }
