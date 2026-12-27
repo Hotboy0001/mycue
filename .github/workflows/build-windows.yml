@@ -1,0 +1,35 @@
+name: Build MyCue for Windows
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build Windows installer
+        run: npm run app:build
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: mycue-windows-installer
+          path: |
+            release/**
+            dist/**
