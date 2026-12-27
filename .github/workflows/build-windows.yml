@@ -30,6 +30,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: mycue-windows-installer
-          path: |
-            release/**
-            dist/**
+          path: release/**
