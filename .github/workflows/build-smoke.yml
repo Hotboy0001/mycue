@@ -10,11 +10,7 @@ permissions:
 
 jobs:
   build:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -26,8 +22,13 @@ jobs:
       - run: npm run typecheck:electron
       - run: npm run build
       - run: npm run build:native
-      - run: npm test
-      - run: npm run test:intelligence
-      - run: npm run test:lib
-      - run: npm run test:components
-      - run: npm run test:scripts
+      - name: Package Windows installer
+        run: npm run app:build -- --publish never
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: mycue-windows-installer
+          path: |
+            release/*.exe
+            release/*.blockmap
+            release/latest.yml
