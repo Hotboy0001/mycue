@@ -17066,7 +17066,10 @@ export function initializeIpcHandlers(appState: AppState): void {
           });
         }
 
-        if (response && (response.status === 200 || response.status === 201)) {
+        // NVIDIA may answer a chat probe with 202 while the invocation is
+        // pending. That is still an authenticated, accepted request; treating
+        // it as failure made valid NVIDIA keys show "Error" intermittently.
+        if (response && (response.status === 200 || response.status === 201 || response.status === 202)) {
           return { success: true };
         } else {
           return { success: false, error: 'Request failed with status ' + response?.status };

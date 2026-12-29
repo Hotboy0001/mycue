@@ -8,7 +8,13 @@
 import path from 'node:path';
 import type { KnowledgeOrchestratorBoundary, PromptAssemblyResult, SearchProvider } from '../../../premium/contracts';
 import { CompanyResearchEngine } from './CompanyResearchEngine';
-import { extractStructuredJd, extractStructuredResume, readDocumentText } from './DocumentExtractor';
+import {
+  extractStructuredJd,
+  extractStructuredResume,
+  jdFactsAreUsable,
+  readDocumentText,
+  resumeFactsAreUsable,
+} from './DocumentExtractor';
 import type { KnowledgeDatabaseManager } from './KnowledgeDatabaseManager';
 import { NegotiationConversationTracker, textHasCompEvidence } from './NegotiationConversationTracker';
 import { RoleInsightService } from './RoleInsightService';
@@ -185,6 +191,13 @@ export class KnowledgeOrchestrator implements KnowledgeOrchestratorBoundary {
         docType === DocType.RESUME
           ? await extractStructuredResume(rawText, this.generateContentFn)
           : await extractStructuredJd(rawText, this.generateContentFn);
+
+      if (docType === DocType.RESUME && !resumeFactsAreUsable(structuredData)) {
+        return { success: false, error: 'The résumé could not be parsed into usable profile information. Please upload a text-based PDF or DOCX.' };
+      }
+      if (docType === DocType.JD && !jdFactsAreUsable(structuredData)) {
+        return { success: false, error: 'The job description could not be parsed. Please upload a text-based PDF or DOCX.' };
+      }
 
       const record = this.db.upsertDocument(docType, fileName, rawText, structuredData);
       if (docType === DocType.RESUME) {

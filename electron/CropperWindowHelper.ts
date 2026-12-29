@@ -915,12 +915,14 @@ export class CropperWindowHelper {
             }
         })
 
-        // ROUND 3 FIX (#1): stop the stealth tap when Cropper shows so the
-        // user's selection-area drag/keystrokes (Esc to cancel, etc.) reach
-        // the cropper, not the overlay's hidden chat input. Same rationale
-        // as Settings + Model Selector.
+        // Do not stop the Windows native stealth tap from the cropper's show
+        // event. On Windows that native teardown can raise a breakpoint inside
+        // the packaged native module and terminate the app while the cropper
+        // is opening. Escape is already handled by the temporary global
+        // shortcut and before-input-event listener. macOS keeps the existing
+        // behavior because its tap has different lifecycle semantics.
         this.cropperWindow.on('show', () => {
-            if (process.platform !== 'darwin' && process.platform !== 'win32') return;
+            if (process.platform !== 'darwin') return;
             try {
                 // eslint-disable-next-line @typescript-eslint/no-var-requires
                 const { StealthKeyboardManager } = require('./services/StealthKeyboardManager');
