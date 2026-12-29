@@ -153,6 +153,8 @@ export class KnowledgeOrchestrator implements KnowledgeOrchestratorBoundary {
 
   public getProfileData() {
     this.reloadActiveDocs();
+    const hasResume = Boolean(this.activeResume);
+    const hasActiveJD = Boolean(this.activeJD);
     return {
       activeResume: this.activeResume?.structured_data ?? null,
       activeJD: this.activeJD?.structured_data ?? null,
@@ -160,6 +162,13 @@ export class KnowledgeOrchestrator implements KnowledgeOrchestratorBoundary {
       jdRawText: this.activeJD?.raw_text ?? '',
       resumeFileName: this.activeResume?.file_name ?? null,
       jdFileName: this.activeJD?.file_name ?? null,
+      // The Profile Intelligence renderer uses these flags for its upload-slot
+      // guards.  Without them a successfully ingested JD was present in
+      // `activeJD`, but the UI still evaluated `!profileData.hasActiveJD` and
+      // rendered the empty upload control forever.
+      hasProfile: hasResume,
+      hasActiveJD,
+      knowledgeMode: this.knowledgeModeEnabled,
     };
   }
 
